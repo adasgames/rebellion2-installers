@@ -78,6 +78,35 @@ h1 .two {
   font-weight: 700;
   line-height: 1.6;
 }
+.steam-browser-link-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 11px;
+}
+.steam-browser-link-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 7px;
+  background: #0b1226;
+  color: inherit;
+  font-size: 14px;
+  user-select: text;
+}
+.steam-browser-link-row .b {
+  width: auto;
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: 7px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.steam-browser-feedback {
+  margin: 8px 0 0;
+  color: #b9c2d8;
+  font-size: 13px;
+}
 .spin {
   width: 28px;
   height: 28px;

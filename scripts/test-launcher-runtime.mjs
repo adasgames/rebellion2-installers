@@ -1057,18 +1057,20 @@ async function stop(session) {
 }
 
 async function verifyOwnership(session) {
-  await until(
+  const choice = await until(
     () =>
       evaluate(
         session,
-        'Boolean(document.getElementById("verify") || document.getElementById("steam"))',
+        'document.querySelector("#verify, #gog")?.id',
       ),
     "ownership verification controls",
   );
-  await evaluate(
-    session,
-    '(document.getElementById("verify") || document.getElementById("steam")).click(); true',
-  );
+  if (choice === "verify") {
+    await evaluate(session, 'document.getElementById("verify").click(); true');
+    return;
+  }
+  await openGogSignIn(session);
+  await completeGogSignIn(session);
 }
 
 async function ready(session) {
@@ -1390,6 +1392,67 @@ try {
   );
 
   await scenario(
+    "Steam browser manual link completes the same sign-in attempt",
+    async () => {
+      state.browserOutcome = "pending";
+      const session = await launch(
+        await seedInstall("steam-browser-manual", { installed: false }),
+      );
+      await until(
+        () => evaluate(session, 'Boolean(document.getElementById("steam"))'),
+        "Steam sign-in link",
+      );
+      await evaluate(session, 'document.getElementById("steam").click(); true');
+      await screen(session, "Complete sign-in in your browser");
+      await until(() => state.browserAttempts.length === 1, "browser attempt");
+
+      assert.equal(
+        await evaluate(
+          session,
+          `(() => {
+            const input = document.getElementById("steam-browser-link");
+            return input.readOnly && input.offsetWidth > 0 ? input.value : null;
+          })()`,
+        ),
+        state.browserAttempts[0].href,
+      );
+      await evaluate(
+        session,
+        `Object.defineProperty(navigator, "clipboard", {
+          value: { writeText: async () => { throw new Error("Clipboard denied"); } }
+        });
+        document.getElementById("copy-steam-browser-link").click(); true`,
+      );
+      await screen(session, "Copy the selected link");
+      const link = await evaluate(
+        session,
+        `(() => {
+          const input = document.getElementById("steam-browser-link");
+          return input.value.slice(input.selectionStart, input.selectionEnd);
+        })()`,
+      );
+      assert.equal(link, state.browserAttempts[0].href);
+
+      const url = new URL(link);
+      const callback = await fetch(
+        `http://127.0.0.1:${url.searchParams.get("browser_port")}/steam-signin`,
+        {
+          method: "POST",
+          headers: { Origin: new URL(base).origin },
+          body: new URLSearchParams({
+            state: url.searchParams.get("browser_state"),
+            ok: "1",
+            url: `${base}archive.zip`,
+            token,
+          }),
+        },
+      );
+      assert.equal(callback.status, 200);
+      await screen(session, "Ready to install");
+    },
+  );
+
+  await scenario(
     "Steam browser privacy failure retains Retry and completes on a fresh attempt",
     async () => {
       state.archive = zipArchive(state.newFiles);
@@ -1675,7 +1738,7 @@ try {
         session,
         `location.href = 'https://launcher.invalid/act?choice=open-editor'; true`,
       );
-      await screen(session, "The editor isn't installed");
+      await screen(session, "The mod manager and editor aren't installed");
       assert.equal(await readText(path.join(directory, "game-started")), null);
     },
   );
@@ -1694,7 +1757,7 @@ try {
         session,
         `location.href = 'https://launcher.invalid/act?choice=open-editor'; true`,
       );
-      await screen(session, "The editor failed to start");
+      await screen(session, "The mod editor failed to start");
       assert.match(
         await readText(path.join(directory, "launcher.log")),
         /game and content versions do not match/,
