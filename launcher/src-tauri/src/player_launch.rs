@@ -102,9 +102,11 @@ fn configure_linux_player_libraries(
 
     let external_paths = env::split_paths(inherited_library_path.unwrap_or_default())
         .filter(|path| !path.as_os_str().is_empty() && !path.starts_with(app_dir));
+    let scanner = media_dir.join("gst-plugin-scanner");
     let paths = env::join_paths(std::iter::once(media_dir).chain(external_paths))
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     command.env("LD_LIBRARY_PATH", paths);
+    command.env("GST_PLUGIN_SCANNER_1_0", scanner);
     Ok(())
 }
 
@@ -241,7 +243,16 @@ mod tests {
             .unwrap();
         assert_eq!(
             env::split_paths(path).collect::<Vec<_>>(),
-            [media_dir, external.to_path_buf()]
+            [media_dir.clone(), external.to_path_buf()]
+        );
+        let scanner = command
+            .get_envs()
+            .find(|(key, _)| *key == OsStr::new("GST_PLUGIN_SCANNER_1_0"))
+            .and_then(|(_, value)| value)
+            .unwrap();
+        assert_eq!(
+            Path::new(scanner),
+            media_dir.join("gst-plugin-scanner").as_path()
         );
     }
 

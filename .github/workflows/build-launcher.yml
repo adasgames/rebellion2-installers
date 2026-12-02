@@ -297,6 +297,14 @@ jobs:
           for library in "${media_libraries[@]}"; do
             ln -s "../$library" "$media_runtime/$library"
           done
+          cat > "$media_runtime/gst-plugin-scanner" <<'SCANNER'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          library_dir="$(cd "$(dirname "$0")/.." && pwd)"
+          export LD_LIBRARY_PATH="$library_dir"
+          exec "$library_dir/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner" "$@"
+          SCANNER
+          chmod +x "$media_runtime/gst-plugin-scanner"
           jq --arg version "$REB2_LAUNCHER_VERSION" --arg media_runtime "$media_runtime" \
             '.version = $version | .bundle.linux.appimage.files["/usr/lib/rebellion2-player-media"] = $media_runtime' \
             launcher/src-tauri/tauri.conf.json > launcher/src-tauri/tauri.launcher.conf.json
@@ -323,7 +331,7 @@ jobs:
             done
             export GST_PLUGIN_SYSTEM_PATH_1_0="$library_dir/gstreamer-1.0"
             export GST_PLUGIN_PATH_1_0=""
-            export GST_PLUGIN_SCANNER_1_0="$library_dir/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner"
+            export GST_PLUGIN_SCANNER_1_0="$LD_LIBRARY_PATH/gst-plugin-scanner"
             test -x "$GST_PLUGIN_SCANNER_1_0"
             export GST_REGISTRY="$PWD/registry.bin"
             for element in "${media_elements[@]}"; do
