@@ -1057,18 +1057,20 @@ async function stop(session) {
 }
 
 async function verifyOwnership(session) {
-  await until(
+  const choice = await until(
     () =>
       evaluate(
         session,
-        'Boolean(document.getElementById("verify") || document.getElementById("steam"))',
+        'document.querySelector("#verify, #gog")?.id',
       ),
     "ownership verification controls",
   );
-  await evaluate(
-    session,
-    '(document.getElementById("verify") || document.getElementById("steam")).click(); true',
-  );
+  if (choice === "verify") {
+    await evaluate(session, 'document.getElementById("verify").click(); true');
+    return;
+  }
+  await openGogSignIn(session);
+  await completeGogSignIn(session);
 }
 
 async function ready(session) {
