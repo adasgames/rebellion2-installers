@@ -208,7 +208,19 @@ static GATE_RETURN_PENDING: AtomicBool = AtomicBool::new(false);
 /// The failure screen waiting for the ownership webview to return to bundled content.
 static LOCAL_SCREEN_PENDING: Mutex<Option<String>> = Mutex::new(None);
 /// The single browser sign-in whose completion may resume this launcher.
-static BROWSER_SIGN_IN: Mutex<Option<browser_signin::Control>> = Mutex::new(None);
+static BROWSER_SIGN_IN: Mutex<Option<BrowserSignIn>> = Mutex::new(None);
+
+struct BrowserSignIn {
+    control: browser_signin::Control,
+    status: presentation::SteamBrowserStatus,
+}
+
+impl BrowserSignIn {
+    /// Renders the current attempt and exposes its link after the service check.
+    fn screen(&self) -> String {
+        presentation::steam_browser_signin_screen(self.status, &self.control.url)
+    }
+}
 /// Set until the bundled launcher page is ready for its first channel scan.
 static INITIAL_SCAN_PENDING: AtomicBool = AtomicBool::new(false);
 /// Prevents overlapping installer operations from sharing transaction and download state.
@@ -809,7 +821,10 @@ fn start_steam_browser_sign_in(handle: &tauri::AppHandle) {
         }
     };
     let id = control.id.clone();
-    *BROWSER_SIGN_IN.lock().unwrap() = Some(control.clone());
+    *BROWSER_SIGN_IN.lock().unwrap() = Some(BrowserSignIn {
+        control: control.clone(),
+        status: presentation::SteamBrowserStatus::Checking,
+    });
     navigate_to_local_app(handle);
     let app = handle.clone();
     tauri::async_runtime::spawn(async move {
@@ -819,34 +834,78 @@ fn start_steam_browser_sign_in(handle: &tauri::AppHandle) {
             finish_steam_browser_sign_in(&callback_app, &id, outcome);
         });
     });
-    open_steam_browser(handle, control);
+    open_steam_browser(handle, control, true);
 }
 
 /// Opens or reopens the browser without replacing the attempt that owns its callback.
-fn open_steam_browser(handle: &tauri::AppHandle, control: browser_signin::Control) {
+fn open_steam_browser(
+    handle: &tauri::AppHandle,
+    control: browser_signin::Control,
+    check_service: bool,
+) {
+    use presentation::SteamBrowserStatus;
+
     let app = handle.clone();
     thread::spawn(move || {
-        let supported = control.is_supported();
-        if control.is_cancelled() {
-            return;
-        }
-        let message = if !supported {
-            Some("Steam browser sign-in is unavailable. Please try again later.")
-        } else if open::that(&control.url).is_err() {
-            Some("Could not open your browser. Please try again.")
-        } else {
-            None
-        };
-        if let Some(message) = message {
+        if check_service && !control.is_supported() {
             let callback_app = app.clone();
             let _ = app.run_on_main_thread(move || {
                 if let Some(active) = take_browser_sign_in(&control.id) {
                     active.cancel();
-                    browser_sign_in_failed(&callback_app, message);
+                    browser_sign_in_failed(
+                        &callback_app,
+                        "Steam browser sign-in is unavailable. Please try again later.",
+                    );
                 }
             });
+            return;
         }
+        if control.is_cancelled() {
+            return;
+        }
+        if check_service {
+            update_steam_browser_status(&app, &control.id, SteamBrowserStatus::Opening);
+        }
+        let status = if open::that(&control.url).is_ok() {
+            SteamBrowserStatus::Waiting
+        } else {
+            SteamBrowserStatus::OpenFailed
+        };
+        update_steam_browser_status(&app, &control.id, status);
     });
+}
+
+/// Updates the active screen on the UI thread, preserving its callback on browser errors.
+fn update_steam_browser_status(
+    handle: &tauri::AppHandle,
+    id: &str,
+    status: presentation::SteamBrowserStatus,
+) {
+    let app = handle.clone();
+    let id = id.to_owned();
+    let _ = handle.run_on_main_thread(move || {
+        let screen = {
+            let mut pending = BROWSER_SIGN_IN.lock().unwrap();
+            let Some(active) = pending.as_mut().filter(|active| active.control.id == id) else {
+                return;
+            };
+            active.status = status;
+            active.screen()
+        };
+        show_steam_browser_screen(&app, &screen);
+    });
+}
+
+/// Displays the private attempt URL only in the bundled launcher page.
+fn show_steam_browser_screen(handle: &tauri::AppHandle, screen: &str) {
+    // The page-load handler renders this state once the bundled page has loaded.
+    if handle
+        .get_webview_window("main")
+        .and_then(|window| window.url().ok())
+        .is_some_and(|url| is_local_app_url(&url))
+    {
+        write_screen(handle, screen);
+    }
 }
 
 /// Applies completion on the UI thread so a newer attempt cannot be replaced between checks.
@@ -890,8 +949,11 @@ fn finish_steam_browser_sign_in(
 /// Removes an attempt only if it still owns the launcher, ignoring stale completions.
 fn take_browser_sign_in(id: &str) -> Option<browser_signin::Control> {
     let mut active = BROWSER_SIGN_IN.lock().unwrap();
-    if active.as_ref().is_some_and(|attempt| attempt.id == id) {
-        active.take()
+    if active
+        .as_ref()
+        .is_some_and(|attempt| attempt.control.id == id)
+    {
+        active.take().map(|attempt| attempt.control)
     } else {
         None
     }
@@ -900,7 +962,7 @@ fn take_browser_sign_in(id: &str) -> Option<browser_signin::Control> {
 /// Stops a pending browser callback before switching to another sign-in or leaving the flow.
 fn cancel_browser_sign_in() {
     if let Some(active) = BROWSER_SIGN_IN.lock().unwrap().take() {
-        active.cancel();
+        active.control.cancel();
     }
 }
 
@@ -931,10 +993,15 @@ fn on_page_load(handle: &tauri::AppHandle, payload: &PageLoadPayload<'_>) {
         return;
     }
 
+    let browser_screen = BROWSER_SIGN_IN
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(BrowserSignIn::screen);
     if let Some(screen) = LOCAL_SCREEN_PENDING.lock().unwrap().take() {
         write_screen(handle, &screen);
-    } else if BROWSER_SIGN_IN.lock().unwrap().is_some() {
-        write_screen(handle, &presentation::steam_browser_signin_screen());
+    } else if let Some(screen) = browser_screen {
+        show_steam_browser_screen(handle, &screen);
     } else if GATE_RETURN_PENDING.swap(false, Ordering::Relaxed) {
         resume_after_gate(handle);
     } else if INITIAL_SCAN_PENDING.swap(false, Ordering::Relaxed) {
@@ -1225,10 +1292,23 @@ fn on_choice(handle: &tauri::AppHandle, choice: &str) {
         return;
     }
     if choice == "steam-browser-open" {
-        let active = BROWSER_SIGN_IN.lock().unwrap().clone();
-        if let Some(active) = active {
-            open_steam_browser(handle, active);
-        }
+        let (control, screen) = {
+            use presentation::SteamBrowserStatus;
+
+            let mut pending = BROWSER_SIGN_IN.lock().unwrap();
+            let Some(active) = pending.as_mut().filter(|active| {
+                matches!(
+                    active.status,
+                    SteamBrowserStatus::Waiting | SteamBrowserStatus::OpenFailed
+                )
+            }) else {
+                return;
+            };
+            active.status = SteamBrowserStatus::Opening;
+            (active.control.clone(), active.screen())
+        };
+        show_steam_browser_screen(handle, &screen);
+        open_steam_browser(handle, control, false);
         return;
     }
     if choice == "steam-browser-cancel" {

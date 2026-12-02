@@ -1,0 +1,27 @@
+<div class="steam-browser-link-row">
+  <input id="steam-browser-link" type="text" value="@@URL@@" aria-label="Steam sign-in link" readonly />
+  <button class="b secondary" type="button" id="copy-steam-browser-link" aria-label="Copy sign-in link">Copy</button>
+</div>
+<p class="steam-browser-feedback" id="steam-browser-feedback" role="status" hidden></p>
+<script>
+  (function () {
+    var button = document.getElementById("copy-steam-browser-link");
+    var link = document.getElementById("steam-browser-link");
+    var feedback = document.getElementById("steam-browser-feedback");
+    button.addEventListener("click", async function () {
+      feedback.hidden = false;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          await navigator.clipboard.writeText(link.value);
+          feedback.textContent = "Link copied.";
+          return;
+        } catch (error) {
+          // Select the link for manual copy when clipboard access is unavailable.
+        }
+      }
+      feedback.textContent = "Copy the selected link and paste it into your browser.";
+      link.focus();
+      link.select();
+    });
+  })();
+</script>

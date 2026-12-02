@@ -247,14 +247,49 @@ pub(crate) fn player_sign_in_choices_screen() -> String {
     )
 }
 
-/// Keeps the launcher available while the player signs in through the system browser.
-pub(crate) fn steam_browser_signin_screen() -> String {
-    render(
+/// Tracks the launcher-side steps before and after handing off to the browser.
+#[derive(Clone, Copy)]
+pub(crate) enum SteamBrowserStatus {
+    Checking,
+    Opening,
+    Waiting,
+    OpenFailed,
+}
+
+/// Lets the player retry the browser or use the same sign-in link directly.
+pub(crate) fn steam_browser_signin_screen(state: SteamBrowserStatus, url: &str) -> String {
+    let (status, status_class, mut buttons) = match state {
+        SteamBrowserStatus::Checking => ("Connecting to Steam sign-in…", "sub", String::new()),
+        SteamBrowserStatus::Opening => (
+            "Opening your browser…",
+            "sub",
+            disabled_button("Open browser"),
+        ),
+        SteamBrowserStatus::Waiting => (
+            "Complete sign-in in your browser. This launcher will continue automatically.",
+            "sub",
+            button("Open browser", "steam-browser-open"),
+        ),
+        SteamBrowserStatus::OpenFailed => (
+            "Could not open your browser. Try again or copy the sign-in link.",
+            "failure-error",
+            button("Open browser", "steam-browser-open"),
+        ),
+    };
+    let checking = matches!(state, SteamBrowserStatus::Checking);
+    let content = if checking {
+        String::new()
+    } else {
+        include_str!("../../ui/steam-browser-link.html").replace("@@URL@@", &html_escape(url))
+    };
+    buttons.push_str(&secondary_button("Back", "steam-browser-cancel"));
+    render_card(
         "Sign in with Steam",
-        false,
-        "Complete sign-in in your browser. This launcher will continue automatically.",
-        &(button("Open browser", "steam-browser-open")
-            + &secondary_button("Back", "steam-browser-cancel")),
+        checking,
+        status,
+        status_class,
+        &content,
+        &buttons,
     )
 }
 
@@ -614,12 +649,36 @@ mod tests {
     }
 
     #[test]
-    fn steam_browser_signin_screen_explains_the_wait_and_offers_reopen_and_back() {
-        let screen = steam_browser_signin_screen();
+    fn steam_browser_signin_screen_offers_retry_and_manual_sign_in() {
+        let screen = steam_browser_signin_screen(
+            SteamBrowserStatus::Waiting,
+            "https://example.invalid/start?provider=steam&browser_state=test",
+        );
         assert!(screen.contains("Complete sign-in in your browser"));
-        assert!(screen.contains("continue automatically"));
         assert!(screen.contains("choice=steam-browser-open"));
+        assert!(screen.contains("Copy sign-in link"));
+        assert!(screen.contains("provider=steam&amp;browser_state=test"));
         assert!(screen.contains("choice=steam-browser-cancel"));
+    }
+
+    #[test]
+    fn steam_browser_signin_screen_with_failed_opener_keeps_recovery_actions() {
+        let screen = steam_browser_signin_screen(
+            SteamBrowserStatus::OpenFailed,
+            "https://example.invalid/attempt",
+        );
+        assert!(screen.contains("Could not open your browser"));
+        assert!(screen.contains("choice=steam-browser-open"));
+        assert!(screen.contains("Copy sign-in link"));
+    }
+
+    #[test]
+    fn steam_browser_signin_screen_checking_withholds_the_link() {
+        let url = "https://example.invalid/attempt";
+        let screen = steam_browser_signin_screen(SteamBrowserStatus::Checking, url);
+        assert!(screen.contains("choice=steam-browser-cancel"));
+        assert!(!screen.contains(url));
+        assert!(!screen.contains("choice=steam-browser-open"));
     }
 
     #[test]
