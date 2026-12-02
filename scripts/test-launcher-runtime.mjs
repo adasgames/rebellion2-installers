@@ -1736,7 +1736,7 @@ try {
         session,
         `location.href = 'https://launcher.invalid/act?choice=open-editor'; true`,
       );
-      await screen(session, "The editor isn't installed");
+      await screen(session, "The mod manager and editor aren't installed");
       assert.equal(await readText(path.join(directory, "game-started")), null);
     },
   );
@@ -1755,7 +1755,7 @@ try {
         session,
         `location.href = 'https://launcher.invalid/act?choice=open-editor'; true`,
       );
-      await screen(session, "The editor failed to start");
+      await screen(session, "The mod editor failed to start");
       assert.match(
         await readText(path.join(directory, "launcher.log")),
         /game and content versions do not match/,
