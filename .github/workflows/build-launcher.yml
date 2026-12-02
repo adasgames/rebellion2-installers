@@ -278,10 +278,9 @@ jobs:
           set -euo pipefail
           test -n "$REB2_AUTH_BASE_URL"
           test -n "$REB2_CONTENT_BASE_URL"
-          jq --arg version "$REB2_LAUNCHER_VERSION" '.version = $version' \
-            launcher/src-tauri/tauri.conf.json > launcher/src-tauri/tauri.launcher.conf.json
           media_plugins="$(mktemp -d)"
-          trap 'rm -rf "$media_plugins"' EXIT
+          media_runtime="$(mktemp -d)"
+          trap 'rm -rf "$media_plugins" "$media_runtime"' EXIT
           export GSTREAMER_PLUGINS_DIR="$media_plugins"
           media_elements=(
             filesrc typefindfunctions playbin appsink qtdemux avdec_h264 avdec_aac
@@ -292,6 +291,15 @@ jobs:
             test -f "$plugin"
             cp "$plugin" "$media_plugins/"
           done
+          media_libraries=(
+            libgstreamer-1.0.so.0 libgstbase-1.0.so.0 libgstapp-1.0.so.0 libgstvideo-1.0.so.0
+          )
+          for library in "${media_libraries[@]}"; do
+            ln -s "../$library" "$media_runtime/$library"
+          done
+          jq --arg version "$REB2_LAUNCHER_VERSION" --arg media_runtime "$media_runtime" \
+            '.version = $version | .bundle.linux.appimage.files["/usr/lib/rebellion2-player-media"] = $media_runtime' \
+            launcher/src-tauri/tauri.conf.json > launcher/src-tauri/tauri.launcher.conf.json
           (
             cd launcher/src-tauri
             cargo tauri build \
@@ -309,7 +317,10 @@ jobs:
             cd "$inspection_dir"
             "$launcher_appimage" --appimage-extract >/dev/null
             library_dir="$PWD/squashfs-root/usr/lib"
-            export LD_LIBRARY_PATH="$library_dir"
+            export LD_LIBRARY_PATH="$library_dir/rebellion2-player-media"
+            for library in "${media_libraries[@]}"; do
+              test -f "$LD_LIBRARY_PATH/$library"
+            done
             export GST_PLUGIN_SYSTEM_PATH_1_0="$library_dir/gstreamer-1.0"
             export GST_PLUGIN_PATH_1_0=""
             export GST_PLUGIN_SCANNER_1_0="$library_dir/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner"
