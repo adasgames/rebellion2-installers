@@ -1,4 +1,6 @@
 use crate::launch_settings::{GraphicsApi, LauncherSettings};
+#[cfg(any(target_os = "linux", test))]
+use std::{env, ffi::OsStr};
 use std::{ffi::OsString, io, path::Path, process::Command};
 
 /// Starts an installed Unity player with its selected API and existing content location.
@@ -10,6 +12,14 @@ pub(crate) fn launch(
 ) -> io::Result<()> {
     let api = settings.graphics_api;
     let mut command = player_command(executable, base, api, extra_arguments);
+    #[cfg(target_os = "linux")]
+    if let Some(app_dir) = env::var_os("APPDIR") {
+        configure_linux_player_libraries(
+            &mut command,
+            Path::new(&app_dir),
+            env::var_os("LD_LIBRARY_PATH").as_deref(),
+        )?;
+    }
     #[cfg(target_os = "linux")]
     match crate::linux_audio::configure(&mut command, base, settings.audio_backend) {
         Ok(true) => {
@@ -76,6 +86,28 @@ fn player_command(
     }
     command.args(extra_arguments);
     command
+}
+
+/// Gives Unity the bundled cutscene runtime and the system's graphics libraries.
+#[cfg(any(target_os = "linux", test))]
+fn configure_linux_player_libraries(
+    command: &mut Command,
+    app_dir: &Path,
+    inherited_library_path: Option<&OsStr>,
+) -> io::Result<()> {
+    let media_dir = app_dir.join("usr/lib/rebellion2-player-media");
+    if !media_dir.is_dir() {
+        return Ok(());
+    }
+
+    let external_paths = env::split_paths(inherited_library_path.unwrap_or_default())
+        .filter(|path| !path.as_os_str().is_empty() && !path.starts_with(app_dir));
+    let scanner = media_dir.join("gst-plugin-scanner");
+    let paths = env::join_paths(std::iter::once(media_dir).chain(external_paths))
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    command.env("LD_LIBRARY_PATH", paths);
+    command.env("GST_PLUGIN_SCANNER_1_0", scanner);
+    Ok(())
 }
 
 /// Asks the desktop's Explorer process to launch the player outside the launcher's job.
@@ -187,6 +219,57 @@ fn explorer_arguments(api: GraphicsApi, extra_arguments: &[OsString]) -> Vec<u16
 mod tests {
     use super::*;
     use std::ffi::OsStr;
+
+    #[test]
+    fn linux_player_inherits_only_cutscene_and_external_library_paths() {
+        let app_dir = tempfile::tempdir().unwrap();
+        let media_dir = app_dir.path().join("usr/lib/rebellion2-player-media");
+        std::fs::create_dir_all(&media_dir).unwrap();
+        let external = Path::new("external-libraries");
+        let inherited = env::join_paths([
+            app_dir.path().join("usr/lib").as_path(),
+            external,
+            Path::new(""),
+        ])
+        .unwrap();
+        let mut command = Command::new("player");
+
+        configure_linux_player_libraries(&mut command, app_dir.path(), Some(&inherited)).unwrap();
+
+        let path = command
+            .get_envs()
+            .find(|(key, _)| *key == OsStr::new("LD_LIBRARY_PATH"))
+            .and_then(|(_, value)| value)
+            .unwrap();
+        assert_eq!(
+            env::split_paths(path).collect::<Vec<_>>(),
+            [media_dir.clone(), external.to_path_buf()]
+        );
+        let scanner = command
+            .get_envs()
+            .find(|(key, _)| *key == OsStr::new("GST_PLUGIN_SCANNER_1_0"))
+            .and_then(|(_, value)| value)
+            .unwrap();
+        assert_eq!(
+            Path::new(scanner),
+            media_dir.join("gst-plugin-scanner").as_path()
+        );
+    }
+
+    #[test]
+    fn linux_player_keeps_existing_environment_for_older_launchers() {
+        let app_dir = tempfile::tempdir().unwrap();
+        let mut command = Command::new("player");
+
+        configure_linux_player_libraries(
+            &mut command,
+            app_dir.path(),
+            Some(OsStr::new("inherited")),
+        )
+        .unwrap();
+
+        assert_eq!(command.get_envs().count(), 0);
+    }
 
     #[test]
     fn explicit_api_is_passed_as_its_own_argument() {

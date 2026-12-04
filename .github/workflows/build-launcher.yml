@@ -236,6 +236,12 @@ jobs:
             build-essential \
             curl \
             file \
+            gstreamer1.0-alsa \
+            gstreamer1.0-libav \
+            gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-good \
+            gstreamer1.0-pulseaudio \
+            gstreamer1.0-tools \
             libayatana-appindicator3-dev \
             librsvg2-dev \
             libssl-dev \
@@ -272,7 +278,35 @@ jobs:
           set -euo pipefail
           test -n "$REB2_AUTH_BASE_URL"
           test -n "$REB2_CONTENT_BASE_URL"
-          jq --arg version "$REB2_LAUNCHER_VERSION" '.version = $version' \
+          media_plugins="$(mktemp -d)"
+          media_runtime="$(mktemp -d)"
+          trap 'rm -rf "$media_plugins" "$media_runtime"' EXIT
+          export GSTREAMER_PLUGINS_DIR="$media_plugins"
+          media_elements=(
+            filesrc typefindfunctions playbin appsink qtdemux avdec_h264 avdec_aac
+            audioconvert audioresample volume videoconvert videoscale autoaudiosink pulsesink alsasink
+          )
+          for element in "${media_elements[@]}"; do
+            plugin="$(gst-inspect-1.0 "$element" | awk '$1 == "Filename" && !found { print $2; found = 1 }')"
+            test -f "$plugin"
+            cp "$plugin" "$media_plugins/"
+          done
+          media_libraries=(
+            libgstreamer-1.0.so.0 libgstbase-1.0.so.0 libgstapp-1.0.so.0 libgstvideo-1.0.so.0
+          )
+          for library in "${media_libraries[@]}"; do
+            ln -s "../$library" "$media_runtime/$library"
+          done
+          cat > "$media_runtime/gst-plugin-scanner" <<'SCANNER'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          library_dir="$(cd "$(dirname "$0")/.." && pwd)"
+          export LD_LIBRARY_PATH="$library_dir"
+          exec "$library_dir/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner" "$@"
+          SCANNER
+          chmod +x "$media_runtime/gst-plugin-scanner"
+          jq --arg version "$REB2_LAUNCHER_VERSION" --arg media_runtime "$media_runtime" \
+            '.version = $version | .bundle.linux.appimage.files["/usr/lib/rebellion2-player-media"] = $media_runtime' \
             launcher/src-tauri/tauri.conf.json > launcher/src-tauri/tauri.launcher.conf.json
           (
             cd launcher/src-tauri
@@ -284,6 +318,26 @@ jobs:
           mkdir launcher-layer
           launcher_appimage="$(find launcher/src-tauri/target/release/bundle/appimage -maxdepth 1 -type f -name '*.AppImage' -print -quit)"
           test -n "$launcher_appimage"
+          launcher_appimage="$(realpath "$launcher_appimage")"
+          (
+            inspection_dir="$(mktemp -d)"
+            trap 'rm -rf "$inspection_dir"' EXIT
+            cd "$inspection_dir"
+            "$launcher_appimage" --appimage-extract >/dev/null
+            library_dir="$PWD/squashfs-root/usr/lib"
+            export LD_LIBRARY_PATH="$library_dir/rebellion2-player-media"
+            for library in "${media_libraries[@]}"; do
+              test -f "$LD_LIBRARY_PATH/$library"
+            done
+            export GST_PLUGIN_SYSTEM_PATH_1_0="$library_dir/gstreamer-1.0"
+            export GST_PLUGIN_PATH_1_0=""
+            export GST_PLUGIN_SCANNER_1_0="$LD_LIBRARY_PATH/gst-plugin-scanner"
+            test -x "$GST_PLUGIN_SCANNER_1_0"
+            export GST_REGISTRY="$PWD/registry.bin"
+            for element in "${media_elements[@]}"; do
+              gst-inspect-1.0 "$element" >/dev/null
+            done
+          )
           cp "$launcher_appimage" launcher-layer/Rebellion2-launcher-Linux.AppImage
           cp launcher/self-update/target/release/rebellion2-self-update launcher-layer/rebellion2-update-helper
           chmod +x launcher-layer/Rebellion2-launcher-Linux.AppImage launcher-layer/rebellion2-update-helper
