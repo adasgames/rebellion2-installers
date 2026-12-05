@@ -26,7 +26,7 @@
   (function () {
     var pendingScreen = null;
     window.rebRenderScreen = function (html) {
-      if (document.getElementById("launcher-options").open) {
+      if (document.querySelector("dialog[open]")) {
         pendingScreen = html;
         return;
       }
@@ -34,9 +34,12 @@
       document.write(html);
       document.close();
     };
-    document.getElementById("launcher-options").addEventListener("close", function () {
-      if (pendingScreen !== null) window.rebRenderScreen(pendingScreen);
-    });
+    document.addEventListener("close", function (event) {
+      if (!(event.target instanceof HTMLDialogElement) || pendingScreen === null) return;
+      var screen = pendingScreen;
+      pendingScreen = null;
+      window.rebRenderScreen(screen);
+    }, true);
     window.rebOpenOptions = function (value, audio, error) {
       document.getElementById("graphics-api").value = value;
       var audioSelect = document.getElementById("audio-backend");

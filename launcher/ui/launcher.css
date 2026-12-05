@@ -6,13 +6,16 @@ body {
   height: 100%;
   margin: 0;
 }
-body {
-  font-family: "Segoe UI", system-ui, sans-serif;
-  color: #e8ecf6;
-  background:
+:root {
+  --launcher-background:
     radial-gradient(1200px 800px at 70% -10%, #1a2547 0%, transparent 55%),
     radial-gradient(900px 700px at 10% 110%, #241238 0%, transparent 50%),
     linear-gradient(180deg, #0b1226, #05070f);
+}
+body {
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: #e8ecf6;
+  background: var(--launcher-background);
   display: flex;
   overflow: hidden;
   user-select: none;

@@ -3,5 +3,11 @@
   "identifier": "default",
   "description": "Default capability for the launcher window.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "allow-pick-bug-report-save",
+    "allow-submit-bug-report",
+    "allow-sign-in-for-bug-reports",
+    "allow-open-bug-report"
+  ]
 }

@@ -1,0 +1,302 @@
+<button class="community-link" id="report-open" type="button">Report a bug</button>
+<dialog class="bug-report-dialog" id="bug-report" aria-labelledby="report-heading">
+  <header class="report-header">
+    <button class="report-back" id="report-close" type="button">
+      <span aria-hidden="true">&#8592;</span> Back to launcher
+    </button>
+    <h2 id="report-heading">Report a bug</h2>
+  </header>
+  <form id="bug-report-form" data-game-version="@@REPORT_GAME_VERSION@@" data-platform="@@REPORT_PLATFORM@@">
+    <p class="report-privacy" id="report-privacy">Reports and attachments are public on GitHub.</p>
+    <div class="report-field">
+      <label for="report-title">Summary</label>
+      <input id="report-title" name="title" maxlength="120" required>
+    </div>
+    <div class="report-field report-details">
+      <label for="report-description">What happened?</label>
+      <textarea id="report-description" name="description" maxlength="4000" required
+        placeholder="Describe what happened and how to reproduce it."></textarea>
+    </div>
+    <div class="report-attachments">
+      <h3>Attachments</h3>
+      <div class="report-attachment-row">
+        <button class="b secondary report-attach" id="report-add-save" type="button">Add save</button>
+        <div class="report-attachment-selection">
+          <p class="report-empty-selection">None selected</p>
+          <ul class="report-files" aria-label="Selected save" hidden></ul>
+        </div>
+      </div>
+      <div class="report-attachment-row">
+        <button class="b secondary report-attach" id="report-add-media" type="button">Add images or video</button>
+        <div class="report-attachment-selection">
+          <p class="report-empty-selection">None selected</p>
+          <ul class="report-files" id="report-media-files" aria-label="Selected images and videos" hidden></ul>
+        </div>
+      </div>
+      <input id="report-media-picker" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.webm" multiple hidden>
+      <p class="report-file-error" id="report-file-error" role="status"></p>
+    </div>
+    <footer class="report-footer">
+      <div class="report-actions" id="report-actions">
+        <button class="b secondary" id="report-signin" type="button" hidden>Sign in</button>
+        <button class="b primary" id="report-submit" type="submit">Send to GitHub</button>
+      </div>
+      <div class="report-feedback" id="report-feedback">
+        <p class="report-status" id="report-status" role="status"></p>
+        <p class="report-browser" id="report-browser" hidden>
+          <a class="report-link" id="report-link" href="https://github.com/davidadas/rebellion2/issues">View GitHub issues</a>
+        </p>
+      </div>
+      <p class="report-browser-error" id="report-browser-error" role="status" hidden>
+        Could not open your browser. Copy the address below.
+      </p>
+      <input id="report-url" type="text" aria-label="GitHub issue address" readonly hidden>
+    </footer>
+  </form>
+</dialog>
+<script>
+  (function () {
+    var tracker = "https://github.com/davidadas/rebellion2/issues";
+    var report = document.getElementById("bug-report");
+    var form = document.getElementById("bug-report-form");
+    var title = document.getElementById("report-title");
+    var description = document.getElementById("report-description");
+    var mediaPicker = document.getElementById("report-media-picker");
+    var addSave = document.getElementById("report-add-save");
+    var addMedia = document.getElementById("report-add-media");
+    var saveSelection = attachmentSelection(addSave);
+    var mediaSelection = attachmentSelection(addMedia);
+    var fileError = document.getElementById("report-file-error");
+    var maxUpload = 20 * 1024 * 1024;
+    var files = [];
+    var submit = document.getElementById("report-submit");
+    var signin = document.getElementById("report-signin");
+    var close = document.getElementById("report-close");
+    var actions = document.getElementById("report-actions");
+    var feedback = document.getElementById("report-feedback");
+    var attachmentPanel = report.querySelector(".report-attachments");
+    var status = document.getElementById("report-status");
+    var browser = document.getElementById("report-browser");
+    var link = document.getElementById("report-link");
+    var browserError = document.getElementById("report-browser-error");
+    var address = document.getElementById("report-url");
+    var issueNumber = null;
+    var busy = false;
+    var submitted = false;
+
+    function attachmentSelection(button) {
+      var row = button.closest(".report-attachment-row");
+      return { row: row, button: button, list: row.querySelector("ul"), empty: row.querySelector("p") };
+    }
+
+    function showFiles() {
+      var selections = [saveSelection, mediaSelection];
+      selections.forEach(function (selection) { selection.list.replaceChildren(); });
+      files.forEach(function (file, index) {
+        var selection = /\.sav$/i.test(file.name) ? saveSelection : mediaSelection;
+        var row = document.createElement("li");
+        var name = document.createElement("span");
+        name.textContent = file.name;
+        name.title = file.name;
+        var remove = document.createElement("button");
+        remove.className = "report-remove";
+        remove.type = "button";
+        remove.textContent = "Remove";
+        remove.setAttribute("aria-label", "Remove " + file.name);
+        remove.disabled = busy;
+        remove.hidden = submitted;
+        remove.addEventListener("click", function () {
+          files.splice(index, 1);
+          fileError.textContent = "";
+          showFiles();
+          var next = selection.list.querySelector("button");
+          (next || selection.button).focus();
+        });
+        row.append(name, remove);
+        selection.list.append(row);
+      });
+      selections.forEach(function (selection) {
+        var hasFiles = selection.list.childElementCount > 0;
+        selection.list.hidden = !hasFiles;
+        selection.empty.hidden = hasFiles;
+        selection.button.hidden = submitted;
+        selection.row.hidden = submitted && !hasFiles;
+      });
+    }
+
+    function selectFiles(selected) {
+      var message = "";
+      if (selected.length > 4) message = "Choose up to four files.";
+      else if (selected.reduce(function (size, file) { return size + file.size; }, 0) > maxUpload)
+        message = "Choose files under 20 MB total after save compression.";
+      fileError.textContent = message;
+      if (!message) {
+        files = selected;
+        showFiles();
+      }
+    }
+
+    function buildReport() {
+      var data = new FormData();
+      data.append("report", JSON.stringify({
+        title: title.value.trim(),
+        description: description.value.trim(),
+        platform: form.dataset.platform,
+        gameVersion: form.dataset.gameVersion || null
+      }));
+      for (var file of files) data.append("files", file, file.name);
+      return new Response(data);
+    }
+
+    addSave.addEventListener("click", async function () {
+      if (busy) return;
+      setBusy(true);
+      fileError.textContent = "";
+      try {
+        var payload = new Uint8Array(await window.__TAURI__.core.invoke("pick_bug_report_save"));
+        if (!payload.length) return;
+        var separator = payload.indexOf(10);
+        var name = JSON.parse(new TextDecoder().decode(payload.subarray(0, separator)));
+        var save = new File([payload.subarray(separator + 1)], name, { type: "application/gzip" });
+        selectFiles([save].concat(files.filter(function (file) { return file.type !== "application/gzip"; })));
+      } catch (error) {
+        fileError.textContent = {
+          saveTooLarge: "Choose a save under 128 MB.",
+          attachmentsTooLarge: "This save exceeds the 20 MB upload limit after compression."
+        }[error] || "Could not open the selected save.";
+      } finally {
+        setBusy(false);
+        addSave.focus();
+      }
+    });
+    addMedia.addEventListener("click", function () { mediaPicker.click(); });
+    mediaPicker.addEventListener("change", function () {
+      var media = Array.from(mediaPicker.files);
+      mediaPicker.value = "";
+      if (media.some(function (file) { return !/\.(png|jpe?g|webp|gif|mp4|mov|webm)$/i.test(file.name) || !file.size; })) {
+        fileError.textContent = "Choose a PNG, JPEG, WebP, GIF, MP4, MOV, or WebM file.";
+        return;
+      }
+      selectFiles(files.concat(media));
+    });
+
+    function setBusy(value) {
+      busy = value;
+      close.disabled = value;
+      submit.disabled = value || submitted;
+      signin.disabled = value;
+      title.readOnly = value || submitted;
+      description.readOnly = value || submitted;
+      addSave.disabled = value || submitted;
+      addMedia.disabled = value || submitted;
+      attachmentPanel.querySelectorAll(".report-remove").forEach(function (button) { button.disabled = value; });
+    }
+
+    function setIssueLink(number) {
+      issueNumber = number;
+      link.href = number === null ? tracker : tracker + "/" + number;
+      link.textContent = number === null ? "View GitHub issues" : "View issue #" + number + " on GitHub";
+      browserError.hidden = true;
+      address.hidden = true;
+      browser.hidden = false;
+    }
+
+    document.getElementById("report-open").addEventListener("click", function () {
+      resetSubmittedReport();
+      report.showModal();
+      title.focus();
+    });
+    close.addEventListener("click", function () { report.close(); });
+    report.addEventListener("cancel", function (event) {
+      if (busy) event.preventDefault();
+    });
+    report.addEventListener("close", resetSubmittedReport);
+
+    function resetSubmittedReport() {
+      if (!submitted) return;
+      submitted = false;
+      form.reset();
+      files = [];
+      showFiles();
+      fileError.textContent = "";
+      actions.hidden = false;
+      attachmentPanel.hidden = false;
+      feedback.classList.remove("is-success");
+      signin.hidden = true;
+      status.textContent = "";
+      browser.hidden = true;
+      browserError.hidden = true;
+      address.hidden = true;
+      setBusy(false);
+    }
+
+    form.addEventListener("submit", async function (event) {
+      event.preventDefault();
+      if (busy || submitted) return;
+      if (!title.value.trim() || !description.value.trim()) {
+        status.textContent = "Enter a summary and describe what happened.";
+        return;
+      }
+      setBusy(true);
+      status.textContent = files.length ? "Uploading files and submitting report..." : "Submitting report...";
+      try {
+        var request = buildReport();
+        var issue = await window.__TAURI__.core.invoke("submit_bug_report", await request.arrayBuffer(), {
+          headers: { "X-Report-Content-Type": request.headers.get("Content-Type") }
+        });
+        submitted = true;
+        showFiles();
+        actions.hidden = true;
+        attachmentPanel.hidden = files.length === 0;
+        fileError.textContent = "";
+        feedback.classList.add("is-success");
+        status.textContent = "Report sent.";
+        setIssueLink(issue.number);
+        link.focus();
+      } catch (error) {
+        setIssueLink(null);
+        signin.hidden = error !== "signIn";
+        status.textContent = {
+          signIn: "Sign in with Steam or GOG to submit this report.",
+          invalid: "Enter a summary and describe what happened.",
+          busy: "A report is already being submitted.",
+          rateLimited: "Too many reports. Try again in a minute.",
+          unavailable: "Could not reach the bug report service. Try again or report on GitHub.",
+          attachmentsTooLarge: "Choose files under 20 MB total after save compression.",
+          invalidAttachments: "One or more of the selected files could not be attached.",
+          attachmentsUnavailable: "The files could not be uploaded. Try again."
+        }[error] || "Could not confirm submission. Check GitHub before submitting again.";
+      } finally {
+        setBusy(false);
+      }
+    });
+
+    signin.addEventListener("click", async function () {
+      if (busy) return;
+      setBusy(true);
+      status.textContent = "Waiting for sign-in...";
+      try {
+        var signedIn = await window.__TAURI__.core.invoke("sign_in_for_bug_reports");
+        signin.hidden = signedIn;
+        status.textContent = signedIn ? "Signed in. You can submit your report." : "Sign-in was not completed.";
+      } catch {
+        status.textContent = "Could not open sign-in.";
+      } finally {
+        setBusy(false);
+        if (signin.hidden) submit.focus();
+      }
+    });
+
+    link.addEventListener("click", async function (event) {
+      event.preventDefault();
+      try {
+        await window.__TAURI__.core.invoke("open_bug_report", { number: issueNumber });
+      } catch {
+        browserError.hidden = false;
+        address.value = link.href;
+        address.hidden = false;
+        address.select();
+      }
+    });
+  })();
+</script>

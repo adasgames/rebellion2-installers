@@ -141,11 +141,20 @@ fn audio_options_controls(platform: &str) -> String {
     )
 }
 
-/// Renders the community link shared by provider selection and launcher screens.
+/// Renders the shared footer and prefills the report from this installation.
 fn community_footer() -> String {
+    let report = if super::PLAYER_SIGN_IN.get().is_none() {
+        let game_version = super::current_game_version().unwrap_or_default();
+        include_str!("../../ui/bug-report.html")
+            .replace("@@REPORT_GAME_VERSION@@", &html_escape(&game_version))
+            .replace("@@REPORT_PLATFORM@@", std::env::consts::OS)
+    } else {
+        String::new()
+    };
     include_str!("../../ui/community.html")
         .replace("@@ACT@@", ACT)
         .replace("@@DISCORD_ICON@@", include_str!("../../ui/discord.svg"))
+        .replace("@@BUG_REPORT@@", &report)
 }
 
 pub(crate) fn button(label: &str, choice: &str) -> String {
@@ -238,7 +247,7 @@ pub(crate) fn sign_in_choices_screen() -> String {
 /// Offers the supported multiplayer stores using the launcher's shared layout and controls.
 pub(crate) fn player_sign_in_choices_screen() -> String {
     render(
-        "Play online",
+        "Sign in",
         false,
         "Sign in with your Steam or GOG account. Your sign-in is remembered.",
         &(button("Sign in with Steam", "steam-signin")

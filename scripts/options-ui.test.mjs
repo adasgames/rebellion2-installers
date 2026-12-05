@@ -41,7 +41,11 @@ function optionsDialog(audio = true) {
     elements.set(id, element);
   }
   const window = { location: { href: "" } };
-  const document = { getElementById: (id) => elements.get(id) ?? null };
+  const document = {
+    getElementById: (id) => elements.get(id) ?? null,
+    querySelector: () => elements.get("launcher-options").open ? elements.get("launcher-options") : null,
+    addEventListener() {},
+  };
   vm.runInNewContext(script, { window, document });
   return { elements, window };
 }
