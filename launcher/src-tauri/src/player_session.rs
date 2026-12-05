@@ -89,6 +89,12 @@ pub fn save(path: &Path, token: &str) -> io::Result<()> {
     )
 }
 
+/// Reads a cached credential whose local expiry has not passed.
+pub fn load(path: &Path) -> Option<String> {
+    let session: Session = serde_json::from_reader(std::fs::File::open(path).ok()?).ok()?;
+    (!super::token_expired(&session.access_token)).then_some(session.access_token)
+}
+
 /// Restricts cached player credentials to the current user on Unix platforms.
 fn fs_write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write;

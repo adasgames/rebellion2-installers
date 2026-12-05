@@ -525,6 +525,29 @@ async function serve(request, response) {
     authorization: request.headers.authorization,
   };
   state.requests.push(record);
+  if (url.pathname === "/support/bug-reports" && request.method === "POST") {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const fields = await new Response(Buffer.concat(chunks), {
+      headers: { "content-type": request.headers["content-type"] },
+    }).formData();
+    const files = await Promise.all(fields.getAll("files").map(async (file) => ({
+      name: file.name,
+      data: Buffer.from(await file.arrayBuffer()),
+    })));
+    state.bugReports.push({
+      token: record.authorization,
+      body: { ...JSON.parse(fields.get("report")), launcherVersion: request.headers["x-launcher-version"] },
+      files,
+    });
+    if (state.bugReports.length === 1) {
+      response.writeHead(429).end();
+    } else {
+      response.writeHead(201, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ number: 123 }));
+    }
+    return;
+  }
   if (url.pathname.startsWith("/auth/")) {
     if (url.pathname === "/auth/" && state.authLandingUnavailable) {
       response.writeHead(503, { "Content-Type": "text/html" });
@@ -1648,6 +1671,77 @@ try {
       await expectEditorLaunch(session);
     },
   );
+
+  await scenario("bug report preserves a draft and creates one issue", async () => {
+    state.bugReports = [];
+    const directory = await seedInstall("bug-report", { contentVersion: "2.0.0" });
+    const session = await launch(directory);
+    await screen(session, "up to date");
+    await evaluate(session, `document.getElementById("report-open").click();
+      document.getElementById("report-title").value = "Launch hangs";
+      document.getElementById("report-description").value = "Click Launch Game.\\nThe window closes.";`);
+    assert.equal(await evaluate(session, 'document.querySelectorAll("#report-platform, #report-version, #report-launcher-version").length'), 0);
+    assert.equal(await evaluate(session, 'document.getElementById("report-add-save").textContent'), "Add save");
+    assert.equal(await evaluate(session, 'document.getElementById("report-add-media").textContent'), "Add images or video");
+    assert.equal(await evaluate(session, '[...document.querySelectorAll(".report-empty-selection")].filter(node => !node.hidden && node.textContent === "None selected").length'), 2);
+    await evaluate(session, `(() => {
+      const data = new DataTransfer();
+      const png = atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jpL0AAAAASUVORK5CYII=");
+      data.items.add(new File([Uint8Array.from(png, byte => byte.charCodeAt(0))], "battle.png", { type: "image/png" }));
+      data.items.add(new File([Uint8Array.of(0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 2, 0)], "battle.mp4", { type: "video/mp4" }));
+      const picker = document.getElementById("report-media-picker");
+      picker.files = data.files;
+      picker.dispatchEvent(new Event("change"));
+    })();`);
+    assert.deepEqual(await evaluate(session, '[...document.querySelectorAll("#report-media-files li span")].map(span => span.textContent)'), ["battle.png", "battle.mp4"]);
+    const signinVisible = 'getComputedStyle(document.getElementById("report-signin")).display !== "none"';
+    assert.equal(await evaluate(session, signinVisible), false);
+    const form = await debuggerCommand(session, "Page.captureScreenshot", { format: "png" });
+    await fs.writeFile(path.join(scratch, "bug-report-form.png"), Buffer.from(form.data, "base64"));
+    await evaluate(session, 'document.getElementById("bug-report-form").requestSubmit()');
+    await screen(session, "Sign in with Steam or GOG to submit this report.");
+    assert.equal(await evaluate(session, signinVisible), true);
+    assert.equal(state.bugReports.length, 0);
+    const accessToken = Buffer.from(JSON.stringify({
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    })).toString("base64url") + ".fixture-signature";
+    await fs.writeFile(path.join(directory, ".player-session.json"), JSON.stringify({ accessToken }));
+    await evaluate(session, 'document.getElementById("bug-report-form").requestSubmit()');
+    await screen(session, "Too many reports. Try again in a minute.");
+    assert.equal(await evaluate(session, 'document.getElementById("report-title").value'), "Launch hangs");
+    assert.equal(await evaluate(session, signinVisible), false);
+    const screenshot = await debuggerCommand(session, "Page.captureScreenshot", { format: "png" });
+    await fs.writeFile(path.join(scratch, "bug-report-rate-limit.png"), Buffer.from(screenshot.data, "base64"));
+    await evaluate(session, 'document.getElementById("bug-report-form").requestSubmit()');
+    await screen(session, "Report sent");
+    await screen(session, "View issue #123 on GitHub");
+    assert.equal(await evaluate(session, 'document.getElementById("report-title").readOnly'), true);
+    assert.equal(await evaluate(session, 'document.getElementById("report-actions").hidden'), true);
+    assert.equal(await evaluate(session, 'document.getElementById("report-title").value'), "Launch hangs");
+    const expected = state.bugReports[1];
+    assert.equal(expected.token, `Bearer ${accessToken}`);
+    assert.deepEqual(expected.body, {
+      title: "Launch hangs",
+      description: "Click Launch Game.\nThe window closes.",
+      platform: "windows",
+      gameVersion: "2.0.0",
+      launcherVersion: "1.0.0",
+    });
+    assert.deepEqual(expected.files.map((file) => file.name), ["battle.png", "battle.mp4"]);
+    assert.deepEqual(expected.files[0].data, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jpL0AAAAASUVORK5CYII=", "base64"));
+    assert.deepEqual(expected.files[1].data, Buffer.from("000000186674797069736f6d00000200", "hex"));
+    assert.equal(
+      await evaluate(session, 'document.getElementById("report-link").href'),
+      "https://github.com/davidadas/rebellion2/issues/123",
+    );
+    assert.equal(state.bugReports.length, 2);
+    const confirmation = await debuggerCommand(session, "Page.captureScreenshot", { format: "png" });
+    await fs.writeFile(path.join(scratch, "bug-report-submitted.png"), Buffer.from(confirmation.data, "base64"));
+    await evaluate(session, `document.getElementById("report-close").click();
+      document.getElementById("report-open").click();`);
+    assert.equal(await evaluate(session, 'document.getElementById("report-title").value'), "");
+    assert.equal(await evaluate(session, 'document.getElementById("report-actions").hidden'), false);
+  });
 
   await scenario(
     "mod manager opens the toolkit library and keeps the launcher open",

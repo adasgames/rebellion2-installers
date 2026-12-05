@@ -14,6 +14,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod browser_signin;
+mod bug_report;
 mod downloads;
 mod launch_settings;
 #[cfg(target_os = "linux")]
@@ -525,7 +526,7 @@ fn main() {
         APPLICATION_UPDATE_DISMISSED.store(resume.application_update_dismissed, Ordering::Relaxed);
     }
 
-    tauri::Builder::default()
+    bug_report::with_commands(tauri::Builder::default())
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             app.handle().plugin(
@@ -639,7 +640,7 @@ fn launcher_context() -> tauri::Context<tauri::Wry> {
 
 /// Displays startup failures without reading, recovering, or modifying the locked installation.
 fn show_startup_error(message: String) {
-    let result = tauri::Builder::default()
+    let result = bug_report::with_commands(tauri::Builder::default())
         .setup(move |app| {
             let handle = app.handle().clone();
             let navigation_handle = handle.clone();
