@@ -542,6 +542,9 @@ async function serve(request, response) {
     });
     if (state.bugReports.length === 1) {
       response.writeHead(429).end();
+    } else if (state.bugReports.length === 2) {
+      response.writeHead(400, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ error: "report_links" }));
     } else {
       response.writeHead(201, { "Content-Type": "application/json" });
       response.end(JSON.stringify({ number: 123 }));
@@ -1680,6 +1683,8 @@ try {
     await evaluate(session, `document.getElementById("report-open").click();
       document.getElementById("report-title").value = "Launch hangs";
       document.getElementById("report-description").value = "Click Launch Game.\\nThe window closes.";`);
+    assert.equal(await evaluate(session, 'document.querySelector("#report-open svg").getAttribute("viewBox")'), "0 0 24 24");
+    assert.equal(await evaluate(session, 'document.getElementById("report-type").value'), "bug");
     assert.equal(await evaluate(session, 'document.querySelectorAll("#report-platform, #report-version, #report-launcher-version").length'), 0);
     assert.equal(await evaluate(session, 'document.getElementById("report-add-save").textContent'), "Add save");
     assert.equal(await evaluate(session, 'document.getElementById("report-add-media").textContent'), "Add images or video");
@@ -1692,6 +1697,18 @@ try {
       const picker = document.getElementById("report-media-picker");
       picker.files = data.files;
       picker.dispatchEvent(new Event("change"));
+    })();`);
+    await evaluate(session, `(() => {
+      const type = document.getElementById("report-type");
+      type.value = "feature";
+      type.dispatchEvent(new Event("change"));
+    })();`);
+    assert.equal(await evaluate(session, 'document.getElementById("report-description-label").textContent'), "Proposed feature");
+    assert.equal(await evaluate(session, 'document.querySelector(".report-attachments").hidden'), true);
+    await evaluate(session, `(() => {
+      const type = document.getElementById("report-type");
+      type.value = "bug";
+      type.dispatchEvent(new Event("change"));
     })();`);
     assert.deepEqual(await evaluate(session, '[...document.querySelectorAll("#report-media-files li span")].map(span => span.textContent)'), ["battle.png", "battle.mp4"]);
     const signinVisible = 'getComputedStyle(document.getElementById("report-signin")).display !== "none"';
@@ -1712,15 +1729,21 @@ try {
     assert.equal(await evaluate(session, signinVisible), false);
     const screenshot = await debuggerCommand(session, "Page.captureScreenshot", { format: "png" });
     await fs.writeFile(path.join(scratch, "bug-report-rate-limit.png"), Buffer.from(screenshot.data, "base64"));
-    await evaluate(session, 'document.getElementById("bug-report-form").requestSubmit()');
+    await evaluate(session, `document.getElementById("report-description").value += "\\nhttps://example.com";
+      document.getElementById("bug-report-form").requestSubmit();`);
+    await screen(session, "Remove links from the summary and description, then send again.");
+    assert.equal(await evaluate(session, 'document.getElementById("report-title").value'), "Launch hangs");
+    await evaluate(session, `document.getElementById("report-description").value = "Click Launch Game.\\nThe window closes.";
+      document.getElementById("bug-report-form").requestSubmit();`);
     await screen(session, "Report sent");
     await screen(session, "View issue #123 on GitHub");
     assert.equal(await evaluate(session, 'document.getElementById("report-title").readOnly'), true);
     assert.equal(await evaluate(session, 'document.getElementById("report-actions").hidden'), true);
     assert.equal(await evaluate(session, 'document.getElementById("report-title").value'), "Launch hangs");
-    const expected = state.bugReports[1];
+    const expected = state.bugReports[2];
     assert.equal(expected.token, `Bearer ${accessToken}`);
     assert.deepEqual(expected.body, {
+      type: "bug",
       title: "Launch hangs",
       description: "Click Launch Game.\nThe window closes.",
       platform: "windows",
@@ -1734,7 +1757,7 @@ try {
       await evaluate(session, 'document.getElementById("report-link").href'),
       "https://github.com/davidadas/rebellion2/issues/123",
     );
-    assert.equal(state.bugReports.length, 2);
+    assert.equal(state.bugReports.length, 3);
     const confirmation = await debuggerCommand(session, "Page.captureScreenshot", { format: "png" });
     await fs.writeFile(path.join(scratch, "bug-report-submitted.png"), Buffer.from(confirmation.data, "base64"));
     await evaluate(session, `document.getElementById("report-close").click();

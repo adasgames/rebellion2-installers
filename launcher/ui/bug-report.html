@@ -1,4 +1,7 @@
-<button class="community-link" id="report-open" type="button">Report a bug</button>
+<button class="community-link" id="report-open" type="button" aria-haspopup="dialog" aria-controls="bug-report">
+  @@REPORT_ICON@@
+  <span>Report a bug or request a feature</span>
+</button>
 <dialog class="bug-report-dialog" id="bug-report" aria-labelledby="report-heading">
   <header class="report-header">
     <button class="report-back" id="report-close" type="button">
@@ -7,13 +10,23 @@
     <h2 id="report-heading">Report a bug</h2>
   </header>
   <form id="bug-report-form" data-game-version="@@REPORT_GAME_VERSION@@" data-platform="@@REPORT_PLATFORM@@">
-    <p class="report-privacy" id="report-privacy">Reports and attachments are public on GitHub.</p>
+    <p class="report-privacy">
+      Report text is public on GitHub.
+      <span id="report-attachment-privacy">Only maintainers can access attachments.</span>
+    </p>
+    <div class="report-field">
+      <label for="report-type">Report type</label>
+      <select id="report-type" name="type">
+        <option value="bug">Bug report</option>
+        <option value="feature">Feature request</option>
+      </select>
+    </div>
     <div class="report-field">
       <label for="report-title">Summary</label>
       <input id="report-title" name="title" maxlength="120" required>
     </div>
     <div class="report-field report-details">
-      <label for="report-description">What happened?</label>
+      <label id="report-description-label" for="report-description">What happened?</label>
       <textarea id="report-description" name="description" maxlength="4000" required
         placeholder="Describe what happened and how to reproduce it."></textarea>
     </div>
@@ -59,6 +72,10 @@
     var tracker = "https://github.com/davidadas/rebellion2/issues";
     var report = document.getElementById("bug-report");
     var form = document.getElementById("bug-report-form");
+    var reportType = document.getElementById("report-type");
+    var heading = document.getElementById("report-heading");
+    var descriptionLabel = document.getElementById("report-description-label");
+    var attachmentPrivacy = document.getElementById("report-attachment-privacy");
     var title = document.getElementById("report-title");
     var description = document.getElementById("report-description");
     var mediaPicker = document.getElementById("report-media-picker");
@@ -136,15 +153,29 @@
       }
     }
 
+    function updateReportType() {
+      var feature = reportType.value === "feature";
+      heading.textContent = feature ? "Request a feature" : "Report a bug";
+      descriptionLabel.textContent = feature ? "Proposed feature" : "What happened?";
+      description.placeholder = feature
+        ? "Describe the feature and how you’d like it to work."
+        : "Describe what happened and how to reproduce it.";
+      attachmentPrivacy.hidden = feature;
+      attachmentPanel.hidden = feature || (submitted && files.length === 0);
+    }
+
     function buildReport() {
       var data = new FormData();
       data.append("report", JSON.stringify({
+        type: reportType.value,
         title: title.value.trim(),
         description: description.value.trim(),
         platform: form.dataset.platform,
         gameVersion: form.dataset.gameVersion || null
       }));
-      for (var file of files) data.append("files", file, file.name);
+      if (reportType.value === "bug") {
+        for (var file of files) data.append("files", file, file.name);
+      }
       return new Response(data);
     }
 
@@ -185,6 +216,7 @@
       close.disabled = value;
       submit.disabled = value || submitted;
       signin.disabled = value;
+      reportType.disabled = value || submitted;
       title.readOnly = value || submitted;
       description.readOnly = value || submitted;
       addSave.disabled = value || submitted;
@@ -204,8 +236,9 @@
     document.getElementById("report-open").addEventListener("click", function () {
       resetSubmittedReport();
       report.showModal();
-      title.focus();
+      reportType.focus();
     });
+    reportType.addEventListener("change", updateReportType);
     close.addEventListener("click", function () { report.close(); });
     report.addEventListener("cancel", function (event) {
       if (busy) event.preventDefault();
@@ -220,7 +253,7 @@
       showFiles();
       fileError.textContent = "";
       actions.hidden = false;
-      attachmentPanel.hidden = false;
+      updateReportType();
       feedback.classList.remove("is-success");
       signin.hidden = true;
       status.textContent = "";
@@ -234,11 +267,13 @@
       event.preventDefault();
       if (busy || submitted) return;
       if (!title.value.trim() || !description.value.trim()) {
-        status.textContent = "Enter a summary and describe what happened.";
+        status.textContent = "Enter a summary and description.";
         return;
       }
       setBusy(true);
-      status.textContent = files.length ? "Uploading files and submitting report..." : "Submitting report...";
+      status.textContent = reportType.value === "bug" && files.length
+        ? "Uploading files and submitting report..."
+        : "Submitting report...";
       try {
         var request = buildReport();
         var issue = await window.__TAURI__.core.invoke("submit_bug_report", await request.arrayBuffer(), {
@@ -247,7 +282,7 @@
         submitted = true;
         showFiles();
         actions.hidden = true;
-        attachmentPanel.hidden = files.length === 0;
+        updateReportType();
         fileError.textContent = "";
         feedback.classList.add("is-success");
         status.textContent = "Report sent.";
@@ -258,10 +293,12 @@
         signin.hidden = error !== "signIn";
         status.textContent = {
           signIn: "Sign in with Steam or GOG to submit this report.",
-          invalid: "Enter a summary and describe what happened.",
+          invalid: "Enter a summary and description.",
+          reportLinks: "Remove links from the summary and description, then send again.",
+          reportLanguage: "Edit the summary and description to remove profanity or abusive language.",
           busy: "A report is already being submitted.",
           rateLimited: "Too many reports. Try again in a minute.",
-          unavailable: "Could not reach the bug report service. Try again or report on GitHub.",
+          unavailable: "Could not reach the reporting service. Try again or use GitHub issues.",
           attachmentsTooLarge: "Choose files under 20 MB total after save compression.",
           invalidAttachments: "One or more of the selected files could not be attached.",
           attachmentsUnavailable: "The files could not be uploaded. Try again."

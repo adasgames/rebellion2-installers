@@ -194,8 +194,7 @@ button.community-link {
 .report-status:empty {
   display: none;
 }
-.bug-report-dialog input,
-.bug-report-dialog textarea {
+.bug-report-dialog :is(input, select, textarea) {
   box-sizing: border-box;
   width: 100%;
   padding: 10px 11px;
@@ -207,13 +206,16 @@ button.community-link {
   font-size: 13px;
   user-select: text;
 }
+.bug-report-dialog select {
+  color-scheme: dark;
+}
 .bug-report-dialog textarea {
   display: block;
   flex: 1;
   min-height: 110px;
   resize: vertical;
 }
-.bug-report-dialog :is(input, textarea, button, a):focus-visible {
+.bug-report-dialog :is(input, select, textarea, button, a):focus-visible {
   outline: 2px solid #ffcf4d;
   outline-offset: 2px;
 }
