@@ -462,7 +462,20 @@ mod tests {
             Outcome::TimedOut
         ));
         let url = Url::parse(&callback_url(&control)).unwrap();
-        assert!(std::net::TcpStream::connect(("127.0.0.1", url.port().unwrap())).is_err());
+        let address = (std::net::Ipv4Addr::LOCALHOST, url.port().unwrap());
+
+        // A subprocess started by a parallel test can inherit the socket until exec.
+        tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                match tokio::net::TcpStream::connect(address).await {
+                    Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => break,
+                    Err(error) => panic!("Could not check callback listener: {error}"),
+                    Ok(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+                }
+            }
+        })
+        .await
+        .expect("Callback listener stayed open after sign-in timed out");
     }
 
     #[tokio::test]
