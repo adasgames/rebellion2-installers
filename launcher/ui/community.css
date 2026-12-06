@@ -5,16 +5,22 @@
   flex: none;
   margin-top: 18px;
 }
+.community-links {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 100%;
+}
 .community-link {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
   gap: 8px;
   max-width: 100%;
   padding: 4px;
   color: #b9c2da;
   font-size: 12px;
   line-height: 1.5;
+  text-align: left;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
