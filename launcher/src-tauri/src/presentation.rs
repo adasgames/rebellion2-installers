@@ -146,6 +146,7 @@ fn community_footer() -> String {
     let report = if super::PLAYER_SIGN_IN.get().is_none() {
         let game_version = super::current_game_version().unwrap_or_default();
         include_str!("../../ui/bug-report.html")
+            .replace("@@REPORT_ICON@@", include_str!("../../ui/bug.svg"))
             .replace("@@REPORT_GAME_VERSION@@", &html_escape(&game_version))
             .replace("@@REPORT_PLATFORM@@", std::env::consts::OS)
     } else {

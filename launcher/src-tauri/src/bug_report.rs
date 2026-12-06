@@ -24,11 +24,18 @@ pub(crate) struct Issue {
     number: u64,
 }
 
+#[derive(Deserialize)]
+struct InvalidReportResponse {
+    error: String,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ReportError {
     SignIn,
     Invalid,
+    ReportLinks,
+    ReportLanguage,
     InvalidAttachments,
     AttachmentsTooLarge,
     AttachmentsUnavailable,
@@ -214,7 +221,18 @@ fn post_report(
             }
             Ok(issue)
         }
-        Err(ureq::Error::Status(400, _)) => Err(ReportError::Invalid),
+        Err(ureq::Error::Status(400, response)) => {
+            let reason = serde_json::from_reader::<_, InvalidReportResponse>(
+                response.into_reader().take(1024),
+            )
+            .ok()
+            .map(|response| response.error);
+            Err(match reason.as_deref() {
+                Some("report_links") => ReportError::ReportLinks,
+                Some("report_language") => ReportError::ReportLanguage,
+                _ => ReportError::Invalid,
+            })
+        }
         Err(ureq::Error::Status(401, _)) => Err(ReportError::SignIn),
         Err(ureq::Error::Status(413, _)) => Err(ReportError::AttachmentsTooLarge),
         Err(ureq::Error::Status(422, _)) => Err(ReportError::InvalidAttachments),
