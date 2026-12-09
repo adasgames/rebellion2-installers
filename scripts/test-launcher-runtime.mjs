@@ -27,6 +27,7 @@ const scratch = await fs.mkdtemp(
   path.join(os.tmpdir(), "reb2-launcher-runtime-"),
 );
 const token = `${Buffer.from(JSON.stringify({ exp: 4102444800 })).toString("base64url")}.fixture`;
+const gogOwnershipToken = `${Buffer.from(JSON.stringify({ sub: "gog", scope: "content-download" })).toString("base64url")}.fixture`;
 const privateKey = createPrivateKey({
   key: Buffer.concat([
     Buffer.from("302e020100300506032b657004220420", "hex"),
@@ -582,11 +583,16 @@ async function serve(request, response) {
             ? "That GOG account doesn't own either eligible game."
             : "GOG could not complete sign-in. Please try again.",
       });
+      let fragment = "";
       if (state.gogOutcome === "success") {
         values.set("url", `${base}archive.zip`);
-        values.set("token", token);
+        if (url.searchParams.get("download_session") === "persistent") {
+          fragment = `#${new URLSearchParams({ download_token: gogOwnershipToken })}`;
+        } else {
+          values.set("token", token);
+        }
       }
-      response.writeHead(302, { Location: `${base}auth/done?${values}` });
+      response.writeHead(302, { Location: `${base}auth/done?${values}${fragment}` });
       response.end();
       return;
     }
@@ -686,7 +692,9 @@ async function serve(request, response) {
     return;
   if (
     protectedResource &&
-    request.headers.authorization !== `Bearer ${token}`
+    ![token, gogOwnershipToken].some(
+      (credential) => request.headers.authorization === `Bearer ${credential}`,
+    )
   ) {
     response.writeHead(401);
     response.end();
@@ -1552,7 +1560,7 @@ try {
   );
 
   await scenario(
-    "GOG in-app sign-in captures the registered return and installs",
+    "GOG in-app sign-in installs and retains ownership for updates after a restart",
     async () => {
       state.archive = zipArchive(state.newFiles);
       const directory = await seedInstall("gog-inapp-install", {
@@ -1570,9 +1578,9 @@ try {
       await completeGogSignIn(session);
       await screen(session, "Ready to install");
       assert.deepEqual(state.gogSubmissions, [
-        { code: "fixture-1+code", v: "2.0.0" },
+        { code: "fixture-1+code", v: "2.0.0", download_session: "persistent" },
       ]);
-      assert.equal(await readText(path.join(directory, ".session")), token);
+      assert.equal(await readText(path.join(directory, ".session")), gogOwnershipToken);
       assert.equal(
         await evaluate(session, "location.origin"),
         "http://tauri.localhost",
@@ -1587,6 +1595,22 @@ try {
         await readText(path.join(directory, "Content/.content-version")),
         "2.0.0",
       );
+      await stop(session);
+      publishGame("3.0.0");
+      const restarted = await launch(directory);
+      await screen(restarted, "Game update available");
+      await click(restarted, "game-update");
+      await until(
+        async () =>
+          (await readText(path.join(directory, "Content/.content-version"))) === "3.0.0",
+        "content updates after restarting with the cached ownership token",
+      );
+      assert.equal(state.gogSubmissions.length, 1);
+      assert.ok(state.requests.some(
+        (request) =>
+          request.path === "/dist/manifest-3.0.0.json" &&
+          request.authorization === `Bearer ${gogOwnershipToken}`,
+      ));
     },
   );
 

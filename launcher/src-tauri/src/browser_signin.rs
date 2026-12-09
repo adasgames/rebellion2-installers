@@ -88,6 +88,8 @@ impl Attempt {
             query.append_pair("player_identity", "1");
             if player_sign_in {
                 query.append_pair("flow", "player");
+            } else {
+                query.append_pair("download_session", "persistent");
             }
             if let Some(version) = version {
                 query.append_pair("v", version);
@@ -302,6 +304,13 @@ mod tests {
             "1"
         );
         assert_eq!(first.id.len(), 64);
+        assert_eq!(
+            url.query_pairs()
+                .find(|(key, _)| key == "download_session")
+                .unwrap()
+                .1,
+            "persistent"
+        );
     }
 
     #[test]
@@ -464,13 +473,15 @@ mod tests {
         let url = Url::parse(&callback_url(&control)).unwrap();
         let address = (std::net::Ipv4Addr::LOCALHOST, url.port().unwrap());
 
-        // A subprocess started by a parallel test can inherit the socket until exec.
+        // Rebind the port to avoid waiting for Windows to reject a connection to a closed port.
         tokio::time::timeout(Duration::from_secs(1), async {
             loop {
-                match tokio::net::TcpStream::connect(address).await {
-                    Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => break,
-                    Err(error) => panic!("Could not check callback listener: {error}"),
-                    Ok(_) => tokio::time::sleep(Duration::from_millis(10)).await,
+                match TcpListener::bind(address) {
+                    Ok(_) => break,
+                    Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    Err(error) => panic!("Could not rebind callback listener: {error}"),
                 }
             }
         })
@@ -497,6 +508,7 @@ mod tests {
             url.query_pairs().find(|(key, _)| key == "flow").unwrap().1,
             "player"
         );
+        assert!(!url.query_pairs().any(|(key, _)| key == "download_session"));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

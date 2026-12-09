@@ -706,6 +706,8 @@ fn on_nav(handle: &tauri::AppHandle, url: &tauri::Url) -> bool {
             }
             if PLAYER_SIGN_IN.get().is_some() {
                 callback.push_str("&flow=player");
+            } else {
+                callback.push_str("&download_session=persistent");
             }
             if let Ok(callback) = callback.parse() {
                 let _ = window.navigate(callback);
@@ -714,25 +716,29 @@ fn on_nav(handle: &tauri::AppHandle, url: &tauri::Url) -> bool {
         return false;
     }
 
-    // Gate result: /done?ok=1&url=<presigned>&token=<session>
+    // Gate result: /done?ok=1&url=<presigned>#download_token=<session>
     if is_gate_completion(url, &auth_base) {
         if BROWSER_SIGN_IN.lock().unwrap().is_some() {
             return false;
         }
         let ok = url.query_pairs().any(|(k, v)| k == "ok" && v == "1");
+        let fragment = url.fragment().and_then(|fragment| {
+            tauri::Url::parse(&format!("https://local.invalid/?{fragment}")).ok()
+        });
         if ok {
-            let player_token = url.fragment().and_then(|fragment| {
-                tauri::Url::parse(&format!("https://local.invalid/?{fragment}"))
-                    .ok()
-                    .and_then(|parameters| query(&parameters, "player_token"))
-            });
+            let player_token = fragment
+                .as_ref()
+                .and_then(|parameters| query(parameters, "player_token"));
             if complete_player_session(handle, player_token.as_deref()) {
                 return false;
             }
         }
         let message = query(url, "msg");
         let presigned = query(url, "url");
-        let token = query(url, "token");
+        let token = fragment
+            .as_ref()
+            .and_then(|parameters| query(parameters, "download_token"))
+            .or_else(|| query(url, "token"));
         let reason = query(url, "reason");
         let profile_visibility = query(url, "profile_visibility");
         on_gate_result(
@@ -4117,16 +4123,36 @@ fn presigned_download_requires_authorization(error: &(dyn std::error::Error + 's
 
 // -- session token + channel helpers -----------------------------------------
 
-/// Reads the cached session token if present and not obviously expired. The token
-/// is `<base64url payload>.<sig>`; the payload carries an `exp` unix seconds. We
-/// only pre-screen expiry here — the server re-validates the signature.
+/// Reads a cached ownership token. The download service verifies its signature.
 fn read_cached_token() -> Option<String> {
     let path = install_dir().ok()?.join(SESSION_FILE);
     let token = fs::read_to_string(path).ok()?.trim().to_string();
-    if token.is_empty() || token_expired(&token) {
-        return None;
+    reusable_ownership_token(&token).then_some(token)
+}
+
+/// Checks the local ownership token format before sending it for server verification.
+fn reusable_ownership_token(token: &str) -> bool {
+    let Some((payload, signature)) = token.split_once('.') else {
+        return false;
+    };
+    if signature.is_empty() || signature.contains('.') {
+        return false;
     }
-    Some(token)
+    #[derive(Deserialize)]
+    struct Claims {
+        sub: Option<String>,
+        scope: Option<String>,
+        exp: Option<u64>,
+    }
+    let Some(claims) =
+        base64url_decode(payload).and_then(|bytes| serde_json::from_slice::<Claims>(&bytes).ok())
+    else {
+        return false;
+    };
+    if claims.scope.as_deref() == Some("content-download") {
+        return claims.exp.is_none() && matches!(claims.sub.as_deref(), Some("steam" | "gog"));
+    }
+    claims.exp.is_some_and(|exp| !expiry_has_passed(exp))
 }
 
 fn read_approved_content_update_version() -> Option<String> {
@@ -4183,9 +4209,19 @@ fn should_continue_approved_update(
     approved_version == Some(release_version) && installed_version != Some(release_version)
 }
 
+/// Writes the ownership token through a private temporary file in the install directory.
 fn store_token(token: &str) {
-    if let Ok(base) = install_dir() {
-        let _ = fs::write(base.join(SESSION_FILE), token);
+    let store = || -> io::Result<()> {
+        let base = install_dir()?;
+        let mut temporary = tempfile::NamedTempFile::new_in(&base)?;
+        temporary.write_all(token.as_bytes())?;
+        temporary.persist(base.join(SESSION_FILE))?;
+        Ok(())
+    };
+    if let Err(err) = store() {
+        log_line(&format!(
+            "[launcher] couldn't save the ownership session: {err}"
+        ));
     }
 }
 
@@ -4227,6 +4263,11 @@ fn token_expired(token: &str) -> bool {
     let Some(exp) = decode_token_exp(payload) else {
         return true;
     };
+    expiry_has_passed(exp)
+}
+
+/// Returns whether the given Unix timestamp has passed.
+fn expiry_has_passed(exp: u64) -> bool {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
