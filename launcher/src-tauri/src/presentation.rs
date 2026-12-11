@@ -260,7 +260,6 @@ pub(crate) fn player_sign_in_choices_screen() -> String {
 /// Tracks the launcher-side steps before and after handing off to the browser.
 #[derive(Clone, Copy)]
 pub(crate) enum SteamBrowserStatus {
-    Checking,
     Opening,
     Waiting,
     OpenFailed,
@@ -269,7 +268,6 @@ pub(crate) enum SteamBrowserStatus {
 /// Lets the player retry the browser or use the same sign-in link directly.
 pub(crate) fn steam_browser_signin_screen(state: SteamBrowserStatus, url: &str) -> String {
     let (status, status_class, mut buttons) = match state {
-        SteamBrowserStatus::Checking => ("Connecting to Steam sign-in…", "sub", String::new()),
         SteamBrowserStatus::Opening => (
             "Opening your browser…",
             "sub",
@@ -286,16 +284,12 @@ pub(crate) fn steam_browser_signin_screen(state: SteamBrowserStatus, url: &str) 
             button("Open browser", "steam-browser-open"),
         ),
     };
-    let checking = matches!(state, SteamBrowserStatus::Checking);
-    let content = if checking {
-        String::new()
-    } else {
-        include_str!("../../ui/steam-browser-link.html").replace("@@URL@@", &html_escape(url))
-    };
+    let content =
+        include_str!("../../ui/steam-browser-link.html").replace("@@URL@@", &html_escape(url));
     buttons.push_str(&secondary_button("Back", "steam-browser-cancel"));
     render_card(
         "Sign in with Steam",
-        checking,
+        false,
         status,
         status_class,
         &content,
@@ -683,12 +677,12 @@ mod tests {
     }
 
     #[test]
-    fn steam_browser_signin_screen_checking_withholds_the_link() {
+    fn steam_browser_signin_screen_opening_exposes_the_manual_link() {
         let url = "https://example.invalid/attempt";
-        let screen = steam_browser_signin_screen(SteamBrowserStatus::Checking, url);
+        let screen = steam_browser_signin_screen(SteamBrowserStatus::Opening, url);
         assert!(screen.contains("choice=steam-browser-cancel"));
-        assert!(!screen.contains(url));
-        assert!(!screen.contains("choice=steam-browser-open"));
+        assert!(screen.contains(url));
+        assert!(screen.contains("Copy sign-in link"));
     }
 
     #[test]
