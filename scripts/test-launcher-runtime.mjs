@@ -481,7 +481,6 @@ function resetBackend() {
     requests: [],
     fault: null,
     browserOutcome: "success",
-    browserSupport: true,
     authLandingUnavailable: false,
     browserAttempts: [],
     gogStarts: [],
@@ -598,17 +597,10 @@ async function serve(request, response) {
     }
     if (
       url.pathname === "/auth/start" &&
-      url.searchParams.get("provider") === "steam" &&
+      url.searchParams.get("provider") === "steam-browser-v1" &&
       url.searchParams.has("browser_port")
     ) {
-      if (request.method === "HEAD") {
-        response.writeHead(302, {
-          Location: `${base}auth/`,
-          ...(state.browserSupport ? { "rebellion2-browser-signin": "1" } : {}),
-        });
-        response.end();
-        return;
-      }
+      assert.equal(request.method, "GET");
       state.browserAttempts.push(url);
       if (state.browserOutcome === "pending") {
         response.writeHead(200, { "Content-Type": "text/html" });
@@ -1375,24 +1367,24 @@ try {
   );
 
   await scenario(
-    "Steam browser unsupported service offers recovery without opening the browser",
+    "Steam browser sign-in opens without a capability probe",
     async () => {
-      state.browserSupport = false;
+      state.browserOutcome = "pending";
       const session = await launch(
-        await seedInstall("steam-browser-unsupported", { installed: false }),
+        await seedInstall("steam-browser-direct", { installed: false }),
       );
       await until(
         () => evaluate(session, 'Boolean(document.getElementById("steam"))'),
         "Steam sign-in link",
       );
       await evaluate(session, 'document.getElementById("steam").click(); true');
-      await screen(session, "Steam browser sign-in is unavailable");
-      assert.equal(state.browserAttempts.length, 0);
-      await click(session, "signin");
-      await until(
-        () => evaluate(session, 'Boolean(document.getElementById("steam"))'),
-        "provider choices after unavailable service",
+      await screen(session, "Complete sign-in in your browser");
+      await until(() => state.browserAttempts.length === 1, "browser attempt");
+      assert.equal(
+        state.browserAttempts[0].searchParams.get("provider"),
+        "steam-browser-v1",
       );
+      await click(session, "steam-browser-cancel");
     },
   );
 

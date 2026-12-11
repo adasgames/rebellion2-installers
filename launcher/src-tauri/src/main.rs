@@ -217,7 +217,7 @@ struct BrowserSignIn {
 }
 
 impl BrowserSignIn {
-    /// Renders the current attempt and exposes its link after the service check.
+    /// Renders the current attempt and its manual browser fallback.
     fn screen(&self) -> String {
         presentation::steam_browser_signin_screen(self.status, &self.control.url)
     }
@@ -830,7 +830,7 @@ fn start_steam_browser_sign_in(handle: &tauri::AppHandle) {
     let id = control.id.clone();
     *BROWSER_SIGN_IN.lock().unwrap() = Some(BrowserSignIn {
         control: control.clone(),
-        status: presentation::SteamBrowserStatus::Checking,
+        status: presentation::SteamBrowserStatus::Opening,
     });
     navigate_to_local_app(handle);
     let app = handle.clone();
@@ -841,42 +841,26 @@ fn start_steam_browser_sign_in(handle: &tauri::AppHandle) {
             finish_steam_browser_sign_in(&callback_app, &id, outcome);
         });
     });
-    open_steam_browser(handle, control, true);
+    open_steam_browser(handle, control);
 }
 
 /// Opens or reopens the browser without replacing the attempt that owns its callback.
-fn open_steam_browser(
-    handle: &tauri::AppHandle,
-    control: browser_signin::Control,
-    check_service: bool,
-) {
+fn open_steam_browser(handle: &tauri::AppHandle, control: browser_signin::Control) {
     use presentation::SteamBrowserStatus;
 
     let app = handle.clone();
     thread::spawn(move || {
-        if check_service && !control.is_supported() {
-            let callback_app = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                if let Some(active) = take_browser_sign_in(&control.id) {
-                    active.cancel();
-                    browser_sign_in_failed(
-                        &callback_app,
-                        "Steam browser sign-in is unavailable. Please try again later.",
-                    );
-                }
-            });
-            return;
-        }
         if control.is_cancelled() {
             return;
         }
-        if check_service {
-            update_steam_browser_status(&app, &control.id, SteamBrowserStatus::Opening);
-        }
-        let status = if open::that(&control.url).is_ok() {
-            SteamBrowserStatus::Waiting
-        } else {
-            SteamBrowserStatus::OpenFailed
+        let status = match open::that(&control.url) {
+            Ok(()) => SteamBrowserStatus::Waiting,
+            Err(error) => {
+                log_line(&format!(
+                    "[launcher] could not open Steam sign-in in the default browser: {error}"
+                ));
+                SteamBrowserStatus::OpenFailed
+            }
         };
         update_steam_browser_status(&app, &control.id, status);
     });
@@ -1315,7 +1299,7 @@ fn on_choice(handle: &tauri::AppHandle, choice: &str) {
             (active.control.clone(), active.screen())
         };
         show_steam_browser_screen(handle, &screen);
-        open_steam_browser(handle, control, false);
+        open_steam_browser(handle, control);
         return;
     }
     if choice == "steam-browser-cancel" {

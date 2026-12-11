@@ -84,7 +84,7 @@ impl Attempt {
         let mut url = base.join("start").map_err(io::Error::other)?;
         {
             let mut query = url.query_pairs_mut();
-            query.append_pair("provider", "steam");
+            query.append_pair("provider", "steam-browser-v1");
             query.append_pair("player_identity", "1");
             if player_sign_in {
                 query.append_pair("flow", "player");
@@ -169,20 +169,6 @@ impl Attempt {
 }
 
 impl Control {
-    /// Detects gate support before opening a browser that an older service cannot return from.
-    pub fn is_supported(&self) -> bool {
-        ureq::AgentBuilder::new()
-            .redirects(0)
-            .timeout(Duration::from_secs(10))
-            .build()
-            .head(&self.url)
-            .call()
-            .is_ok_and(|response| {
-                response.status() == 302
-                    && response.header("rebellion2-browser-signin") == Some("1")
-            })
-    }
-
     /// Reports whether the launcher has already left this attempt.
     pub fn is_cancelled(&self) -> bool {
         *self.cancellation.borrow()
@@ -306,34 +292,18 @@ mod tests {
         assert_eq!(first.id.len(), 64);
         assert_eq!(
             url.query_pairs()
+                .find(|(key, _)| key == "provider")
+                .unwrap()
+                .1,
+            "steam-browser-v1"
+        );
+        assert_eq!(
+            url.query_pairs()
                 .find(|(key, _)| key == "download_session")
                 .unwrap()
                 .1,
             "persistent"
         );
-    }
-
-    #[test]
-    fn is_supported_requires_the_gate_capability_on_a_redirect_response() {
-        use std::io::{Read, Write};
-        for (status, header, expected) in [
-            ("302 Found", "rebellion2-browser-signin: 1\r\n", true),
-            ("302 Found", "", false),
-            ("200 OK", "rebellion2-browser-signin: 1\r\n", false),
-        ] {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            let base = format!("http://{}/", listener.local_addr().unwrap());
-            let server = std::thread::spawn(move || {
-                let (mut socket, _) = listener.accept().unwrap();
-                let mut bytes = [0; 2048];
-                let length = socket.read(&mut bytes).unwrap();
-                assert!(String::from_utf8_lossy(&bytes[..length]).starts_with("HEAD /start?"));
-                write!(socket, "HTTP/1.1 {status}\r\n{header}Location: https://steamcommunity.com/openid/login\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
-            });
-            let (_attempt, control) = Attempt::prepare(&base, None, false).unwrap();
-            assert_eq!(control.is_supported(), expected);
-            server.join().unwrap();
-        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
