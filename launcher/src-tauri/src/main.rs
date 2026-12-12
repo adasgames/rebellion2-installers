@@ -405,6 +405,18 @@ impl std::fmt::Display for AuthorizationRequired {
 }
 impl std::error::Error for AuthorizationRequired {}
 
+/// The locally installed content failed a required launch check.
+#[derive(Debug)]
+struct ContentRepairRequired;
+
+impl std::fmt::Display for ContentRepairRequired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Content definitions are missing or damaged.")
+    }
+}
+
+impl std::error::Error for ContentRepairRequired {}
+
 /// The content portion of the public release pointer.
 #[derive(Debug, Clone, Deserialize)]
 struct Latest {
@@ -541,7 +553,7 @@ fn main() {
             // installed we go straight to the local screen and let the user launch —
             // sign-in is only needed for a first install (or an explicit --repair).
             let installed = install_dir()
-                .map(|d| d.join("Content").join("catalog.xml").is_file())
+                .map(|d| has_base_content(&d.join("Content")))
                 .unwrap_or(false);
             let repair = std::env::args().any(|arg| arg == "--repair");
             // A first install or repair needs a fresh presigned Content archive URL
@@ -1401,6 +1413,7 @@ fn on_choice(handle: &tauri::AppHandle, choice: &str) {
                     },
                     None,
                 ),
+                Err(err) if is_content_repair_required(&err) => show_content_repair(handle),
                 Err(err) => {
                     log_line(&format!("[launcher] failed to start the {name}: {err}"));
                     show_message(
@@ -1453,6 +1466,7 @@ fn on_choice(handle: &tauri::AppHandle, choice: &str) {
             let handle = handle.clone();
             thread::spawn(move || scan_and_prompt(&handle));
         }
+        "repair-content" => start_content_repair(handle),
         "install" => {
             let pending = PENDING.lock().unwrap().clone();
             match pending {
@@ -1504,7 +1518,7 @@ fn on_choice(handle: &tauri::AppHandle, choice: &str) {
             APPLICATION_UPDATE_AUTH_PENDING.store(false, Ordering::Relaxed);
             GAME_UPDATE_AUTH_PENDING.store(false, Ordering::Relaxed);
             let installed = install_dir()
-                .map(|d| d.join("Content").join("catalog.xml").is_file())
+                .map(|d| has_base_content(&d.join("Content")))
                 .unwrap_or(false);
             if installed {
                 *LOCAL_SCREEN_PENDING.lock().unwrap() = None;
@@ -3425,6 +3439,13 @@ fn scan_content_and_prompt(handle: &tauri::AppHandle) {
         Err(_) => return,
     };
     let installed_present = content_dir.join("catalog.xml").is_file();
+    if !installed_present
+        && has_base_content(&content_dir)
+        && !matches!(*PENDING.lock().unwrap(), Some(Pending::FirstInstall { .. }))
+    {
+        show_content_repair(handle);
+        return;
+    }
     let installed_version = read_installed_version(&content_dir);
     let approved_version = read_approved_content_update_version();
 
@@ -3716,6 +3737,68 @@ fn fetch_release_notes_pointer(
 
 // -- update / install work ---------------------------------------------------
 
+/// Opens the repair action for an installation with incomplete base content.
+fn show_content_repair(handle: &tauri::AppHandle) {
+    show_message(
+        handle,
+        "Content needs repair",
+        "Content definitions are missing or damaged. Repair Content will check the base game files and download replacements.",
+        Some(("Repair Content", "repair-content")),
+    );
+}
+
+/// Repairs the content release that matches the installed game using the normal update transaction.
+fn start_content_repair(handle: &tauri::AppHandle) {
+    let Some((base, version)) = content_base().zip(current_game_version()) else {
+        show_message(
+            handle,
+            "Repair unavailable",
+            "The installed game version or download channel is unavailable.",
+            Some(("Check for updates", "retry-update-check")),
+        );
+        return;
+    };
+    let Some(operation) = begin_install_operation(handle) else {
+        return;
+    };
+    show_progress_ui(handle);
+    let handle = handle.clone();
+    thread::spawn(move || {
+        let latest = match fetch_latest(&base) {
+            Ok(published) => content_release_for_application(published, Some(&version)),
+            Err(error) => {
+                drop(operation);
+                log_line(&format!(
+                    "[launcher] could not find the content release for repair: {error}"
+                ));
+                show_retryable_failure(
+                    &handle,
+                    "Repair unavailable",
+                    operation_failure_status(error.as_ref()),
+                    "repair-content",
+                    None,
+                );
+                return;
+            }
+        };
+        *PENDING.lock().unwrap() = Some(Pending::Update {
+            base: base.clone(),
+            latest: Box::new(latest.clone()),
+            finishes_application_update: false,
+            progress_start: 0,
+            release_notes: None,
+        });
+        run_update(&handle, &base, &latest, false, 0, operation);
+    });
+}
+
+/// Checks for base content even when the catalog is missing.
+fn has_base_content(directory: &Path) -> bool {
+    directory.join("catalog.xml").is_file()
+        || directory.join("Application").is_dir()
+        || directory.join("Packs/ClassicGalacticCivilWar").is_dir()
+}
+
 fn run_update(
     handle: &tauri::AppHandle,
     base: &str,
@@ -3738,7 +3821,7 @@ fn run_update(
         );
         return;
     }
-    if install_dir().is_ok_and(|directory| !directory.join("Content/catalog.xml").is_file()) {
+    if install_dir().is_ok_and(|directory| !has_base_content(&directory.join("Content"))) {
         drop(operation);
         request_content_archive(handle);
         return;
@@ -3750,7 +3833,7 @@ fn run_update(
         finishes_application_update,
         u64::from(progress_start),
     );
-    if result.is_ok()
+    if matches!(result, Ok(Some(_)))
         || (!finishes_application_update
             && result
                 .as_ref()
@@ -3766,7 +3849,8 @@ fn run_update(
     }
     drop(operation);
     match result {
-        Ok(fetched) => {
+        Ok(None) => request_content_archive(handle),
+        Ok(Some(fetched)) => {
             log_line(&format!(
                 "[launcher] update to {} complete ({fetched} files).",
                 latest.version
@@ -3831,15 +3915,8 @@ fn do_update(
     latest: &Latest,
     finishes_application_update: bool,
     progress_start: u64,
-) -> Result<usize, Box<dyn std::error::Error>> {
+) -> Result<Option<usize>, Box<dyn std::error::Error>> {
     let content_dir = install_dir()?.join("Content");
-    if !content_dir.join("catalog.xml").is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "incremental updates require installed Content",
-        )
-        .into());
-    }
     let token = SESSION.lock().unwrap().clone();
     let checking_label = if finishes_application_update {
         "Updating game content…"
@@ -3852,6 +3929,9 @@ fn do_update(
     validate_base_content_release_manifest(&remote, &latest.version)?;
     update_status(handle, "Checking installed content files…");
     let local = snapshot_base_content_directory(&content_dir, "installed", false)?;
+    if local.files.is_empty() {
+        return Ok(None);
+    }
     let plan = diff(Some(&local), &remote);
     let changed = plan.changed.len();
     let bytes = plan.download_size();
@@ -3893,7 +3973,7 @@ fn do_update(
         &remote,
     )?;
     blobs.clear_cache();
-    Ok(changed)
+    Ok(Some(changed))
 }
 
 /// Maps transferred bytes into one overall-update phase without inventing progress.
@@ -4071,6 +4151,7 @@ fn start_install(handle: tauri::AppHandle, url: String) {
                         "The game is ready to play.",
                         Some(("Launch Game", "play")),
                     ),
+                    Err(err) if is_content_repair_required(&err) => show_content_repair(&handle),
                     Err(err) => {
                         log_line(&format!("[launcher] failed to start the game: {err}"));
                         show_message(
@@ -5244,6 +5325,13 @@ fn launch_editor(handle: &tauri::AppHandle, page: &str) -> io::Result<bool> {
     launch_player(handle, &editor_path()?, &["-startPage", page])
 }
 
+/// Identifies content verification failures without relying on the error's display text.
+fn is_content_repair_required(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|cause| cause.is::<ContentRepairRequired>())
+}
+
 /// Validates the installed player/content pair before starting a bundled Unity application.
 fn launch_player(
     handle: &tauri::AppHandle,
@@ -5252,7 +5340,14 @@ fn launch_player(
 ) -> io::Result<bool> {
     recover_interrupted_updates()?;
     let base = install_dir()?;
-    let content_version = read_installed_version(&base.join("Content"));
+    let content_dir = base.join("Content");
+    if !content_dir.join("catalog.xml").is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            ContentRepairRequired,
+        ));
+    }
+    let content_version = read_installed_version(&content_dir);
     if !content_matches_application(
         current_game_version().as_deref(),
         content_version.as_deref().unwrap_or_default(),
@@ -5262,24 +5357,20 @@ fn launch_player(
             "the installed game and content versions do not match; finish the update before launching",
         ));
     }
-    let content_dir = base.join("Content");
     let definitions_match = verify_installed_content_definitions(
         &content_dir,
         content_version.as_deref().unwrap_or_default(),
     )
     .map_err(|error| {
-        io::Error::new(
-            error.kind(),
-            format!(
-                "Content definitions could not be verified in {}: {error}. Run the launcher with --repair.",
-                content_dir.display()
-            ),
-        )
+        log_line(&format!(
+            "[launcher] could not verify content definitions: {error}"
+        ));
+        io::Error::new(error.kind(), ContentRepairRequired)
     })?;
     if !definitions_match {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "Content definitions are missing or damaged. Run the launcher with --repair before launching.",
+            ContentRepairRequired,
         ));
     }
     if !exe.exists() {
