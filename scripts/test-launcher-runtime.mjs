@@ -2204,7 +2204,7 @@ try {
   }
 
   await scenario(
-    "startup definition removed after the ready screen blocks launch",
+    "startup definition removed after the ready screen can be repaired",
     async () => {
       const directory = await seedInstall("definition-removed-before-play", {
         contentVersion: "2.0.0",
@@ -2219,8 +2219,45 @@ try {
 
       await screen(session, "Content definitions are missing or damaged");
       assert.equal(await readText(path.join(directory, "game-started")), null);
+      await click(session, "repair-content");
+      await ready(session);
+      assert.equal(
+        state.requests.filter(({ path }) => path === "/archive.zip").length,
+        0,
+      );
     },
   );
+
+  for (const signedIn of [true, false]) {
+    await scenario(
+      `missing catalog repair reuses base content ${signedIn ? "with" : "without"} a cached sign-in`,
+      async () => {
+        const directory = await seedInstall("missing-catalog", {
+          contentVersion: "2.0.0",
+        });
+        await fs.unlink(path.join(directory, "Content/catalog.xml"));
+        if (!signedIn) await fs.unlink(path.join(directory, ".session"));
+        const session = await launch(directory);
+        await screen(session, "Content needs repair");
+        assert.equal(await readText(path.join(directory, "game-started")), null);
+
+        await click(session, "repair-content");
+        if (!signedIn) {
+          await screen(session, "Sign in required");
+          await click(session, "signin");
+          await verifyOwnership(session);
+        }
+        await ready(session);
+
+        assert.deepEqual(
+          state.requests
+            .map(({ path }) => path)
+            .filter((path) => path.startsWith("/blobs/") || path === "/archive.zip"),
+          [`/blobs/${digest(state.newFiles.get("catalog.xml"))}`],
+        );
+      },
+    );
+  }
 
   await scenario(
     "current version label cannot hide missing damaged or obsolete content",
