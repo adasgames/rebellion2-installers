@@ -42,6 +42,7 @@ button.community-link {
   padding: 28px 34px;
   border: 0;
   color: inherit;
+  color-scheme: dark;
   background: var(--launcher-background, #0b1226);
   font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
   text-align: left;
@@ -86,6 +87,11 @@ button.community-link {
   color: #aab4ce;
   font-size: 13px;
 }
+.report-field-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  column-gap: 16px;
+}
 .report-field {
   margin: 0 0 16px;
 }
@@ -101,13 +107,25 @@ button.community-link {
   font-weight: 600;
 }
 .report-attachments {
-  margin: 0 0 16px;
-  padding-top: 12px;
+  margin: 0 0 8px;
+  padding-top: 6px;
 }
 .report-attachments h3 {
   margin: 0 0 9px;
   font-size: 13px;
   font-weight: 600;
+}
+.report-log-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 9px;
+  font-size: 13px;
+}
+.report-log-option input {
+  margin: 0;
+  accent-color: #ffcf4d;
+  color-scheme: dark;
 }
 .report-attachment-row {
   display: flex;
@@ -200,7 +218,7 @@ button.community-link {
 .report-status:empty {
   display: none;
 }
-.bug-report-dialog :is(input, select, textarea) {
+.bug-report-dialog :is(input:not([type="checkbox"]), select, textarea) {
   box-sizing: border-box;
   width: 100%;
   padding: 10px 11px;
@@ -218,7 +236,7 @@ button.community-link {
 .bug-report-dialog textarea {
   display: block;
   flex: 1;
-  min-height: 110px;
+  min-height: 96px;
   resize: vertical;
 }
 .bug-report-dialog :is(input, select, textarea, button, a):focus-visible {

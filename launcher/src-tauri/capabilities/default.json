@@ -6,6 +6,7 @@
   "permissions": [
     "core:default",
     "allow-pick-bug-report-save",
+    "allow-read-bug-report-log",
     "allow-submit-bug-report",
     "allow-sign-in-for-bug-reports",
     "allow-open-bug-report"

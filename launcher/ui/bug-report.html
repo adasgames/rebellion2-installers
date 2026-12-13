@@ -11,15 +11,21 @@
   </header>
   <form id="bug-report-form" data-game-version="@@REPORT_GAME_VERSION@@" data-platform="@@REPORT_PLATFORM@@">
     <p class="report-privacy">
-      Report text is public on GitHub.
+      Your report and any name or alias you enter are public on GitHub.
       <span id="report-attachment-privacy">Only maintainers can access attachments.</span>
     </p>
-    <div class="report-field">
-      <label for="report-type">Report type</label>
-      <select id="report-type" name="type">
-        <option value="bug">Bug report</option>
-        <option value="feature">Feature request</option>
-      </select>
+    <div class="report-field-row">
+      <div class="report-field">
+        <label for="report-type">Report type</label>
+        <select id="report-type" name="type">
+          <option value="bug">Bug report</option>
+          <option value="feature">Feature request</option>
+        </select>
+      </div>
+      <div class="report-field">
+        <label for="report-reporter">Name or alias (optional)</label>
+        <input id="report-reporter" name="reporter" type="text" maxlength="80" autocomplete="off">
+      </div>
     </div>
     <div class="report-field">
       <label for="report-title">Summary</label>
@@ -46,6 +52,10 @@
           <ul class="report-files" id="report-media-files" aria-label="Selected images and videos" hidden></ul>
         </div>
       </div>
+      <label class="report-log-option" for="report-include-log">
+        <input id="report-include-log" type="checkbox" checked>
+        Include game log
+      </label>
       <input id="report-media-picker" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.webm" multiple hidden>
       <p class="report-file-error" id="report-file-error" role="status"></p>
     </div>
@@ -76,9 +86,11 @@
     var heading = document.getElementById("report-heading");
     var descriptionLabel = document.getElementById("report-description-label");
     var attachmentPrivacy = document.getElementById("report-attachment-privacy");
+    var reporter = document.getElementById("report-reporter");
     var title = document.getElementById("report-title");
     var description = document.getElementById("report-description");
     var mediaPicker = document.getElementById("report-media-picker");
+    var includeLog = document.getElementById("report-include-log");
     var addSave = document.getElementById("report-add-save");
     var addMedia = document.getElementById("report-add-media");
     var saveSelection = attachmentSelection(addSave);
@@ -161,13 +173,14 @@
         ? "Describe the feature and how you’d like it to work."
         : "Describe what happened and how to reproduce it.";
       attachmentPrivacy.hidden = feature;
-      attachmentPanel.hidden = feature || (submitted && files.length === 0);
+      attachmentPanel.hidden = feature || (submitted && files.length === 0 && !includeLog.checked);
     }
 
-    function buildReport() {
+    async function buildReport() {
       var data = new FormData();
       data.append("report", JSON.stringify({
         type: reportType.value,
+        reporter: reporter.value.trim() || null,
         title: title.value.trim(),
         description: description.value.trim(),
         platform: form.dataset.platform,
@@ -175,6 +188,13 @@
       }));
       if (reportType.value === "bug") {
         for (var file of files) data.append("files", file, file.name);
+        if (includeLog.checked) {
+          var log = await window.__TAURI__.core.invoke("read_bug_report_log");
+          var bytes = new Uint8Array(log);
+          var total = files.reduce(function (size, file) { return size + file.size; }, bytes.byteLength);
+          if (total > maxUpload) throw "reportLogTooLarge";
+          data.append("files", new File([bytes], "Player.log", { type: "application/octet-stream" }));
+        }
       }
       return new Response(data);
     }
@@ -217,10 +237,12 @@
       submit.disabled = value || submitted;
       signin.disabled = value;
       reportType.disabled = value || submitted;
+      reporter.readOnly = value || submitted;
       title.readOnly = value || submitted;
       description.readOnly = value || submitted;
       addSave.disabled = value || submitted;
       addMedia.disabled = value || submitted;
+      includeLog.disabled = value || submitted;
       attachmentPanel.querySelectorAll(".report-remove").forEach(function (button) { button.disabled = value; });
     }
 
@@ -271,11 +293,11 @@
         return;
       }
       setBusy(true);
-      status.textContent = reportType.value === "bug" && files.length
+      status.textContent = reportType.value === "bug" && (files.length || includeLog.checked)
         ? "Uploading files and submitting report..."
         : "Submitting report...";
       try {
-        var request = buildReport();
+        var request = await buildReport();
         var issue = await window.__TAURI__.core.invoke("submit_bug_report", await request.arrayBuffer(), {
           headers: { "X-Report-Content-Type": request.headers.get("Content-Type") }
         });
@@ -294,11 +316,13 @@
         status.textContent = {
           signIn: "Sign in with Steam or GOG to submit this report.",
           invalid: "Enter a summary and description.",
-          reportLinks: "Remove links from the summary and description, then send again.",
-          reportLanguage: "Edit the summary and description to remove profanity or abusive language.",
+          reportLinks: "Remove links from the report, then send again.",
+          reportLanguage: "Edit the report to remove profanity or abusive language.",
           busy: "A report is already being submitted.",
           rateLimited: "Too many reports. Try again in a minute.",
           unavailable: "Could not reach the reporting service. Try again or use GitHub issues.",
+          playerLogUnavailable: "Could not read Player.log. Uncheck Include game log to send without it.",
+          reportLogTooLarge: "The game log and other files exceed 20 MB. Remove a file or uncheck Include game log.",
           attachmentsTooLarge: "Choose files under 20 MB total after save compression.",
           invalidAttachments: "One or more of the selected files could not be attached.",
           attachmentsUnavailable: "The files could not be uploaded. Try again."
