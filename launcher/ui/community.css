@@ -86,6 +86,11 @@ button.community-link {
   color: #aab4ce;
   font-size: 13px;
 }
+.report-field-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  column-gap: 16px;
+}
 .report-field {
   margin: 0 0 16px;
 }
