@@ -1,7 +1,7 @@
 use flate2::{bufread::GzEncoder, Compression};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
-use std::io::{BufReader, Read};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, TryLockError};
 use std::time::Duration;
@@ -18,6 +18,9 @@ static SIGN_IN: Mutex<()> = Mutex::new(());
 const MAX_ATTACHMENTS_BYTES: usize = 20 * 1024 * 1024;
 const MAX_REPORT_BODY_BYTES: usize = MAX_ATTACHMENTS_BYTES + 32 * 1024;
 const MAX_SAVE_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_PLAYER_LOG_BYTES: usize = 1024 * 1024;
+const GAME_PROFILE: &str = "AdasGames/Rebellion 2";
+const TRUNCATED_LOG_NOTICE: &[u8] = b"[Earlier log entries omitted]\n\n";
 
 #[derive(Deserialize, Serialize)]
 pub(crate) struct Issue {
@@ -45,6 +48,7 @@ pub(crate) enum ReportError {
     Unknown,
     SaveUnreadable,
     SaveTooLarge,
+    PlayerLogUnavailable,
 }
 
 /// Exposes the report commands to the packaged launcher UI.
@@ -53,6 +57,7 @@ pub(crate) fn with_commands(builder: tauri::Builder<tauri::Wry>) -> tauri::Build
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             pick_bug_report_save,
+            read_bug_report_log,
             submit_bug_report,
             sign_in_for_bug_reports,
             open_bug_report,
@@ -86,31 +91,73 @@ async fn pick_bug_report_save(window: WebviewWindow) -> Result<Response, ReportE
 
 /// Finds the saves directory in the game's platform-specific Unity profile.
 fn save_directory(window: &WebviewWindow) -> Option<PathBuf> {
-    let home = window.path().home_dir().ok()?;
-    let profile = Path::new("AdasGames").join("Rebellion 2");
-    #[cfg(target_os = "windows")]
-    let candidates = [home
-        .join("AppData")
-        .join("LocalLow")
-        .join(profile)
-        .join("saves")];
+    #[cfg(not(target_os = "macos"))]
+    let candidates = [player_log_directory(window)?.join("saves")];
     #[cfg(target_os = "macos")]
     let candidates = {
+        let home = window.path().home_dir().ok()?;
         let support = home.join("Library").join("Application Support");
         [
             support.join("unity.AdasGames.Rebellion 2").join("saves"),
-            support.join(profile).join("saves"),
+            support.join(GAME_PROFILE).join("saves"),
         ]
     };
+    candidates.into_iter().find(|directory| directory.is_dir())
+}
+
+/// Resolves the Unity Player.log directory for this game on the current platform.
+fn player_log_directory(window: &WebviewWindow) -> Option<PathBuf> {
+    let home = window.path().home_dir().ok()?;
+    #[cfg(target_os = "windows")]
+    let base = home.join("AppData").join("LocalLow");
+    #[cfg(target_os = "macos")]
+    let base = home.join("Library").join("Logs");
     #[cfg(target_os = "linux")]
-    let candidates = [window
+    let base = window
         .path()
         .config_dir()
         .unwrap_or_else(|_| home.join(".config"))
-        .join("unity3d")
-        .join(profile)
-        .join("saves")];
-    candidates.into_iter().find(|directory| directory.is_dir())
+        .join("unity3d");
+    Some(base.join(GAME_PROFILE))
+}
+
+/// Reads the current game log for a report that opts in to including it.
+#[tauri::command]
+async fn read_bug_report_log(window: WebviewWindow) -> Result<Response, ReportError> {
+    let path = player_log_directory(&window)
+        .ok_or(ReportError::PlayerLogUnavailable)?
+        .join("Player.log");
+    tauri::async_runtime::spawn_blocking(move || read_player_log(&path).map(Response::new))
+        .await
+        .map_err(|_| ReportError::PlayerLogUnavailable)?
+}
+
+/// Reads the game log, retaining the most recent bytes if it exceeds the attachment limit.
+fn read_player_log(path: &Path) -> Result<Vec<u8>, ReportError> {
+    let mut file = File::open(path).map_err(|_| ReportError::PlayerLogUnavailable)?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| ReportError::PlayerLogUnavailable)?;
+    if !metadata.is_file() || metadata.len() == 0 {
+        return Err(ReportError::PlayerLogUnavailable);
+    }
+
+    let mut bytes = Vec::new();
+    if metadata.len() > MAX_PLAYER_LOG_BYTES as u64 {
+        let tail_length = MAX_PLAYER_LOG_BYTES - TRUNCATED_LOG_NOTICE.len();
+        file.seek(SeekFrom::Start(metadata.len() - tail_length as u64))
+            .map_err(|_| ReportError::PlayerLogUnavailable)?;
+        bytes.extend_from_slice(TRUNCATED_LOG_NOTICE);
+    }
+
+    let notice_length = bytes.len();
+    file.take((MAX_PLAYER_LOG_BYTES - notice_length) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| ReportError::PlayerLogUnavailable)?;
+    if bytes.len() == notice_length {
+        return Err(ReportError::PlayerLogUnavailable);
+    }
+    Ok(bytes)
 }
 
 /// Encodes a user-selected save as a JSON filename line followed by compressed bytes.
@@ -286,7 +333,9 @@ async fn open_bug_report(number: Option<u64>) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::encode_save;
+    use super::{
+        encode_save, read_player_log, ReportError, MAX_PLAYER_LOG_BYTES, TRUNCATED_LOG_NOTICE,
+    };
     use flate2::read::GzDecoder;
     use std::io::Read;
 
@@ -307,5 +356,37 @@ mod tests {
             .read_to_end(&mut decoded)
             .unwrap();
         assert_eq!(decoded, save);
+    }
+
+    #[test]
+    fn read_player_log_small_log_returns_the_complete_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("Player.log");
+        let log = b"Unity started\r\nGame exited\r\n";
+        std::fs::write(&path, log).unwrap();
+        assert_eq!(read_player_log(&path).ok().unwrap(), log);
+    }
+
+    #[test]
+    fn read_player_log_large_log_retains_recent_entries_within_the_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("Player.log");
+        let mut log = vec![b'a'; MAX_PLAYER_LOG_BYTES];
+        log.extend_from_slice(b"\nRecent game error\n");
+        std::fs::write(&path, log).unwrap();
+        let bytes = read_player_log(&path).ok().unwrap();
+        assert_eq!(bytes.len(), MAX_PLAYER_LOG_BYTES);
+        assert!(bytes.starts_with(TRUNCATED_LOG_NOTICE));
+        assert!(bytes.ends_with(b"\nRecent game error\n"));
+    }
+
+    #[test]
+    fn read_player_log_unavailable_file_returns_a_log_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("Player.log");
+        assert!(matches!(
+            read_player_log(&path),
+            Err(ReportError::PlayerLogUnavailable)
+        ));
     }
 }

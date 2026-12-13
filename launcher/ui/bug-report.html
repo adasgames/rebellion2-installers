@@ -37,7 +37,13 @@
         placeholder="Describe what happened and how to reproduce it."></textarea>
     </div>
     <div class="report-attachments">
-      <h3>Attachments</h3>
+      <div class="report-attachments-heading">
+        <h3>Attachments</h3>
+        <label class="report-log-option" for="report-include-log">
+          <input id="report-include-log" type="checkbox">
+          Include game log
+        </label>
+      </div>
       <div class="report-attachment-row">
         <button class="b secondary report-attach" id="report-add-save" type="button">Add save</button>
         <div class="report-attachment-selection">
@@ -86,6 +92,7 @@
     var title = document.getElementById("report-title");
     var description = document.getElementById("report-description");
     var mediaPicker = document.getElementById("report-media-picker");
+    var includeLog = document.getElementById("report-include-log");
     var addSave = document.getElementById("report-add-save");
     var addMedia = document.getElementById("report-add-media");
     var saveSelection = attachmentSelection(addSave);
@@ -168,10 +175,10 @@
         ? "Describe the feature and how you’d like it to work."
         : "Describe what happened and how to reproduce it.";
       attachmentPrivacy.hidden = feature;
-      attachmentPanel.hidden = feature || (submitted && files.length === 0);
+      attachmentPanel.hidden = feature || (submitted && files.length === 0 && !includeLog.checked);
     }
 
-    function buildReport() {
+    async function buildReport() {
       var data = new FormData();
       data.append("report", JSON.stringify({
         type: reportType.value,
@@ -183,6 +190,13 @@
       }));
       if (reportType.value === "bug") {
         for (var file of files) data.append("files", file, file.name);
+        if (includeLog.checked) {
+          var log = await window.__TAURI__.core.invoke("read_bug_report_log");
+          var bytes = new Uint8Array(log);
+          var total = files.reduce(function (size, file) { return size + file.size; }, bytes.byteLength);
+          if (total > maxUpload) throw "reportLogTooLarge";
+          data.append("files", new File([bytes], "Player.log", { type: "application/octet-stream" }));
+        }
       }
       return new Response(data);
     }
@@ -230,6 +244,7 @@
       description.readOnly = value || submitted;
       addSave.disabled = value || submitted;
       addMedia.disabled = value || submitted;
+      includeLog.disabled = value || submitted;
       attachmentPanel.querySelectorAll(".report-remove").forEach(function (button) { button.disabled = value; });
     }
 
@@ -280,11 +295,11 @@
         return;
       }
       setBusy(true);
-      status.textContent = reportType.value === "bug" && files.length
+      status.textContent = reportType.value === "bug" && (files.length || includeLog.checked)
         ? "Uploading files and submitting report..."
         : "Submitting report...";
       try {
-        var request = buildReport();
+        var request = await buildReport();
         var issue = await window.__TAURI__.core.invoke("submit_bug_report", await request.arrayBuffer(), {
           headers: { "X-Report-Content-Type": request.headers.get("Content-Type") }
         });
@@ -308,6 +323,8 @@
           busy: "A report is already being submitted.",
           rateLimited: "Too many reports. Try again in a minute.",
           unavailable: "Could not reach the reporting service. Try again or use GitHub issues.",
+          playerLogUnavailable: "Could not read Player.log. Uncheck Include game log to send without it.",
+          reportLogTooLarge: "The game log and other files exceed 20 MB. Remove a file or uncheck Include game log.",
           attachmentsTooLarge: "Choose files under 20 MB total after save compression.",
           invalidAttachments: "One or more of the selected files could not be attached.",
           attachmentsUnavailable: "The files could not be uploaded. Try again."

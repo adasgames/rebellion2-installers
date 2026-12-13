@@ -1697,6 +1697,7 @@ try {
     const session = await launch(directory);
     await screen(session, "up to date");
     await evaluate(session, `document.getElementById("report-open").click();
+      document.getElementById("report-reporter").value = "Pilot Nova";
       document.getElementById("report-title").value = "Launch hangs";
       document.getElementById("report-description").value = "Click Launch Game.\\nThe window closes.";`);
     assert.equal(await evaluate(session, 'document.querySelector("#report-open svg").getAttribute("viewBox")'), "0 0 24 24");
@@ -1704,6 +1705,7 @@ try {
     assert.equal(await evaluate(session, 'document.querySelectorAll("#report-platform, #report-version, #report-launcher-version").length'), 0);
     assert.equal(await evaluate(session, 'document.getElementById("report-add-save").textContent'), "Add save");
     assert.equal(await evaluate(session, 'document.getElementById("report-add-media").textContent'), "Add images or video");
+    assert.equal(await evaluate(session, 'document.getElementById("report-include-log").checked'), false);
     assert.equal(await evaluate(session, '[...document.querySelectorAll(".report-empty-selection")].filter(node => !node.hidden && node.textContent === "None selected").length'), 2);
     await evaluate(session, `(() => {
       const data = new DataTransfer();
@@ -1747,7 +1749,7 @@ try {
     await fs.writeFile(path.join(scratch, "bug-report-rate-limit.png"), Buffer.from(screenshot.data, "base64"));
     await evaluate(session, `document.getElementById("report-description").value += "\\nhttps://example.com";
       document.getElementById("bug-report-form").requestSubmit();`);
-    await screen(session, "Remove links from the summary and description, then send again.");
+    await screen(session, "Remove links from the report, then send again.");
     assert.equal(await evaluate(session, 'document.getElementById("report-title").value'), "Launch hangs");
     await evaluate(session, `document.getElementById("report-description").value = "Click Launch Game.\\nThe window closes.";
       document.getElementById("bug-report-form").requestSubmit();`);
@@ -1760,6 +1762,7 @@ try {
     assert.equal(expected.token, `Bearer ${accessToken}`);
     assert.deepEqual(expected.body, {
       type: "bug",
+      reporter: "Pilot Nova",
       title: "Launch hangs",
       description: "Click Launch Game.\nThe window closes.",
       platform: "windows",
@@ -1778,6 +1781,7 @@ try {
     await fs.writeFile(path.join(scratch, "bug-report-submitted.png"), Buffer.from(confirmation.data, "base64"));
     await evaluate(session, `document.getElementById("report-close").click();
       document.getElementById("report-open").click();`);
+    assert.equal(await evaluate(session, 'document.getElementById("report-reporter").value'), "");
     assert.equal(await evaluate(session, 'document.getElementById("report-title").value'), "");
     assert.equal(await evaluate(session, 'document.getElementById("report-actions").hidden'), false);
   });

@@ -109,10 +109,28 @@ button.community-link {
   margin: 0 0 16px;
   padding-top: 12px;
 }
-.report-attachments h3 {
+.report-attachments-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
   margin: 0 0 9px;
+}
+.report-attachments-heading h3 {
+  margin: 0;
   font-size: 13px;
   font-weight: 600;
+}
+.report-log-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.report-log-option input {
+  margin: 0;
+  accent-color: #ffcf4d;
+  color-scheme: dark;
 }
 .report-attachment-row {
   display: flex;
@@ -205,7 +223,7 @@ button.community-link {
 .report-status:empty {
   display: none;
 }
-.bug-report-dialog :is(input, select, textarea) {
+.bug-report-dialog :is(input:not([type="checkbox"]), select, textarea) {
   box-sizing: border-box;
   width: 100%;
   padding: 10px 11px;
