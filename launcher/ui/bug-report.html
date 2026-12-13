@@ -37,13 +37,7 @@
         placeholder="Describe what happened and how to reproduce it."></textarea>
     </div>
     <div class="report-attachments">
-      <div class="report-attachments-heading">
-        <h3>Attachments</h3>
-        <label class="report-log-option" for="report-include-log">
-          <input id="report-include-log" type="checkbox">
-          Include game log
-        </label>
-      </div>
+      <h3>Attachments</h3>
       <div class="report-attachment-row">
         <button class="b secondary report-attach" id="report-add-save" type="button">Add save</button>
         <div class="report-attachment-selection">
@@ -58,6 +52,10 @@
           <ul class="report-files" id="report-media-files" aria-label="Selected images and videos" hidden></ul>
         </div>
       </div>
+      <label class="report-log-option" for="report-include-log">
+        <input id="report-include-log" type="checkbox" checked>
+        Include game log
+      </label>
       <input id="report-media-picker" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.webm" multiple hidden>
       <p class="report-file-error" id="report-file-error" role="status"></p>
     </div>

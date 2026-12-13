@@ -42,6 +42,7 @@ button.community-link {
   padding: 28px 34px;
   border: 0;
   color: inherit;
+  color-scheme: dark;
   background: var(--launcher-background, #0b1226);
   font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
   text-align: left;
@@ -106,18 +107,11 @@ button.community-link {
   font-weight: 600;
 }
 .report-attachments {
-  margin: 0 0 16px;
-  padding-top: 12px;
+  margin: 0 0 8px;
+  padding-top: 6px;
 }
-.report-attachments-heading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
+.report-attachments h3 {
   margin: 0 0 9px;
-}
-.report-attachments-heading h3 {
-  margin: 0;
   font-size: 13px;
   font-weight: 600;
 }
@@ -125,6 +119,7 @@ button.community-link {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  margin-top: 9px;
   font-size: 13px;
 }
 .report-log-option input {
@@ -241,7 +236,7 @@ button.community-link {
 .bug-report-dialog textarea {
   display: block;
   flex: 1;
-  min-height: 110px;
+  min-height: 96px;
   resize: vertical;
 }
 .bug-report-dialog :is(input, select, textarea, button, a):focus-visible {

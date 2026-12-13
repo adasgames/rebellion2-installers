@@ -1705,6 +1705,8 @@ try {
     assert.equal(await evaluate(session, 'document.querySelectorAll("#report-platform, #report-version, #report-launcher-version").length'), 0);
     assert.equal(await evaluate(session, 'document.getElementById("report-add-save").textContent'), "Add save");
     assert.equal(await evaluate(session, 'document.getElementById("report-add-media").textContent'), "Add images or video");
+    assert.equal(await evaluate(session, 'document.getElementById("report-include-log").checked'), true);
+    await evaluate(session, 'document.getElementById("report-include-log").click()');
     assert.equal(await evaluate(session, 'document.getElementById("report-include-log").checked'), false);
     assert.equal(await evaluate(session, '[...document.querySelectorAll(".report-empty-selection")].filter(node => !node.hidden && node.textContent === "None selected").length'), 2);
     await evaluate(session, `(() => {
@@ -1781,6 +1783,7 @@ try {
     await fs.writeFile(path.join(scratch, "bug-report-submitted.png"), Buffer.from(confirmation.data, "base64"));
     await evaluate(session, `document.getElementById("report-close").click();
       document.getElementById("report-open").click();`);
+    assert.equal(await evaluate(session, 'document.getElementById("report-include-log").checked'), true);
     assert.equal(await evaluate(session, 'document.getElementById("report-reporter").value'), "");
     assert.equal(await evaluate(session, 'document.getElementById("report-title").value'), "");
     assert.equal(await evaluate(session, 'document.getElementById("report-actions").hidden'), false);
