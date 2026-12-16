@@ -205,13 +205,15 @@ update with separate game notes, and finishes on the ready-to-play screen.
 
 ## Local native update tests
 
-On Windows with Node 24+, Rust, the Tauri build prerequisites, WebView2, and Inno Setup 6 installed, run:
+On Windows with Node 24+, Rust, the Tauri build prerequisites, WebView2, Microsoft Edge, and Inno Setup 6 installed, run:
 
 ```powershell
 node scripts/test-launcher-runtime.mjs
 ```
 
-This builds and drives the actual debug launcher and self-update helper against a loopback server.
+This drives the debug launcher with its window hidden and opens external sign-in pages in a
+headless Microsoft Edge instance with a temporary profile. Set `REB2_RUNTIME_EDGE_PATH` if Edge is
+installed outside its standard location. The launcher and self-update helper use a loopback server.
 It uses isolated temporary installations, a stub game, and fixture signing keys. It does not publish
 updates or touch an installed game. Release builds always use the production verification key.
 

@@ -16,6 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Drives a real Windows launcher through WebView2's local debugging interface.
+// The launcher window stays hidden and external links open in a headless Edge instance.
 // All release, ownership, archive, and blob responses come from this loopback server.
 if (process.platform !== "win32")
   throw new Error("This native runtime suite requires Windows/WebView2.");
@@ -53,6 +54,7 @@ let installedLauncherBytes;
 let olderLauncherBytes;
 let olderHelperBytes;
 let olderBuild;
+let browser;
 const installedSettings = Buffer.from("fresh installer settings");
 
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -95,6 +97,54 @@ async function command(executable, args, options = {}) {
   const [code] = await once(child, "exit");
   if (code !== 0) throw new Error(`${executable} failed (${code}):\n${output}`);
   return output;
+}
+
+async function startHeadlessBrowser() {
+  const installRoots = [
+    process.env["ProgramFiles(x86)"],
+    process.env.ProgramFiles,
+    process.env.LOCALAPPDATA,
+  ].filter(Boolean);
+  const candidates = [
+    process.env.REB2_RUNTIME_EDGE_PATH,
+    ...installRoots.map((directory) =>
+      path.join(directory, "Microsoft", "Edge", "Application", "msedge.exe"),
+    ),
+  ].filter(Boolean);
+  const available = await Promise.all(
+    candidates.map((candidate) => fs.access(candidate).then(() => candidate, () => null)),
+  );
+  const edge = available.find(Boolean);
+  if (!edge) {
+    throw new Error("Microsoft Edge was not found. Set REB2_RUNTIME_EDGE_PATH to msedge.exe.");
+  }
+
+  const profile = path.join(scratch, "headless-edge");
+  browser = spawn(
+    edge,
+    [
+      "--headless=new",
+      "--no-first-run",
+      "--remote-debugging-address=127.0.0.1",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${profile}`,
+      "about:blank",
+    ],
+    { stdio: "ignore", windowsHide: true },
+  );
+  let startError;
+  browser.once("error", (error) => {
+    startError = error;
+  });
+  const port = await until(async () => {
+    if (startError || browser.exitCode !== null) return -1;
+    const address = await readText(path.join(profile, "DevToolsActivePort"));
+    return Number(address?.split(/\r?\n/, 1)[0]);
+  }, "headless Edge to start");
+  if (port < 0) {
+    throw startError ?? new Error(`Headless Edge exited with code ${browser.exitCode}.`);
+  }
+  process.env.REB2_TEST_BROWSER_PORT = String(port);
 }
 
 async function buildInstallerFixture({
@@ -253,7 +303,7 @@ async function buildOlderLauncher(environment) {
     source.replaceAll(
       "cde4cdf1c2aa34dcf2484c213fe3ad28c63543aa7de6615aa7537fce968f370d",
       publicKey,
-    ),
+    ).replaceAll(".resizable(true)", ".resizable(true).visible(false)"),
   );
   const launcherTarget = path.join(repository, "launcher/src-tauri/target");
   const helperTarget = path.join(repository, "launcher/self-update/target");
@@ -895,6 +945,19 @@ async function reconnectAfterLauncherRestart(session, version) {
   await connect(session);
 }
 
+async function checkHiddenWindow(processId, { move = false } = {}) {
+  const position = await command("powershell.exe", [
+    "-NoProfile",
+    "-NonInteractive",
+    "-File",
+    "scripts/fixtures/check-launcher-window.ps1",
+    "-LauncherProcessId",
+    String(processId),
+    ...(move ? ["-Move"] : []),
+  ]);
+  return JSON.parse(position);
+}
+
 async function seedLegacyInstall(name) {
   const directory = await seedInstall(name, { contentVersion: "2.0.0" });
   await fs.unlink(path.join(directory, ".game-version"));
@@ -1188,6 +1251,7 @@ async function scenario(name, run) {
 
 try {
   console.log(`Runtime artifacts: ${scratch}`);
+  await startHeadlessBrowser();
   const environment = {
     ...process.env,
     REB2_AUTH_BASE_URL: `${base}auth/`,
@@ -1373,6 +1437,7 @@ try {
       const session = await launch(
         await seedInstall("steam-browser-direct", { installed: false }),
       );
+      await checkHiddenWindow(session.child.pid);
       await until(
         () => evaluate(session, 'Boolean(document.getElementById("steam"))'),
         "Steam sign-in link",
@@ -3463,24 +3528,20 @@ try {
         const first = await launch(directory);
         if (!installed) await verifyOwnership(first);
         await screen(first, "Launcher update available");
-        await command("powershell.exe", [
-          "-NoProfile",
-          "-NonInteractive",
-          "-Command",
-          `Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class LauncherTestWindow { [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int width, int height, uint flags); }'; $window = (Get-Process -Id ${first.child.pid}).MainWindowHandle; if ($window -eq 0 -or -not [LauncherTestWindow]::SetWindowPos($window, [IntPtr]::Zero, 150, 220, 0, 0, 21)) { throw 'Could not move the test launcher window.' }`,
-        ]);
-        const position = await evaluate(
-          first,
-          "({x: window.screenX, y: window.screenY})",
-        );
+        const position = await checkHiddenWindow(first.child.pid, { move: true });
+        assert.deepEqual(position, { x: 150, y: 220 });
         const ownershipRequests = state.requests.filter((request) =>
           request.path.startsWith("/auth"),
         ).length;
         await click(first, "launcher-update");
         await reconnectAfterLauncherRestart(first, "1.1.0");
         await screen(first, installed ? "up to date" : "Ready to install");
+        const log = await readText(path.join(directory, "launcher.log"));
+        const restarted = [...log.matchAll(/Session started \(version .+?, process (\d+)\)/g)].at(-1);
+        assert.ok(restarted);
+        assert.notEqual(Number(restarted[1]), first.child.pid);
         assert.deepEqual(
-          await evaluate(first, "({x: window.screenX, y: window.screenY})"),
+          await checkHiddenWindow(Number(restarted[1])),
           position,
         );
         assert.equal(
@@ -4111,6 +4172,11 @@ try {
   );
 } finally {
   for (const session of [...sessions]) await stop(session);
+  if (browser?.pid && browser.exitCode === null && browser.signalCode === null) {
+    const exited = once(browser, "exit");
+    browser.kill();
+    await exited;
+  }
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
 }
