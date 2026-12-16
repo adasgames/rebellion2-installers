@@ -4429,14 +4429,18 @@ fn fetch_channel_bytes(
     url: &str,
     token: Option<&str>,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let mut request = ureq::get(url).timeout(Duration::from_secs(20));
+    let started_at = Instant::now();
+    let mut request = ureq::get(url).timeout(Duration::from_secs(60));
     if let Some(token) = token {
         request = request.set("Authorization", &format!("Bearer {token}"));
     }
     let response = request.call().map_err(|err| {
+        let elapsed = started_at.elapsed().as_secs_f64();
         let reason = match &err {
-            ureq::Error::Status(status, _) => format!("HTTP {status}"),
-            _ => "connection failed".to_string(),
+            ureq::Error::Status(status, _) => format!("HTTP {status} after {elapsed:.1}s"),
+            ureq::Error::Transport(transport) => {
+                format!("request failed after {elapsed:.1}s: {:?}", transport.kind())
+            }
         };
         log_line(&download_failure_log_message(url, &reason));
         match err {
@@ -4450,7 +4454,19 @@ fn fetch_channel_bytes(
         }
     })?;
     let mut body = Vec::new();
-    response.into_reader().read_to_end(&mut body)?;
+    response
+        .into_reader()
+        .read_to_end(&mut body)
+        .inspect_err(|err| {
+            log_line(&download_failure_log_message(
+                url,
+                &format!(
+                    "response body read failed after {:.1}s: {:?}",
+                    started_at.elapsed().as_secs_f64(),
+                    err.kind()
+                ),
+            ));
+        })?;
     Ok(body)
 }
 
