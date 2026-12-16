@@ -3942,8 +3942,13 @@ try {
       });
       const session = await launch(directory);
       await screen(session, "Game update available");
+      const started = performance.now();
       await click(session, "game-update");
-      await screen(session, "Update failed", 35000);
+      await screen(session, "Update failed", 75_000);
+      assert.ok(
+        performance.now() - started >= 59_000,
+        "The manifest should get one minute to respond.",
+      );
       assert.equal(
         await readText(path.join(directory, ".game-version")),
         "2.0.0",
