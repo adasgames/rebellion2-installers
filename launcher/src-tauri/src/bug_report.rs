@@ -326,7 +326,7 @@ async fn open_bug_report(number: Option<u64>) -> Result<(), String> {
         Some(number) if number > 0 => format!("{ISSUE_TRACKER}/{number}"),
         _ => ISSUE_TRACKER.to_owned(),
     };
-    tauri::async_runtime::spawn_blocking(move || open::that(&url).map_err(|_| url))
+    tauri::async_runtime::spawn_blocking(move || crate::open_browser(&url).map_err(|_| url))
         .await
         .map_err(|_| ISSUE_TRACKER.to_owned())?
 }

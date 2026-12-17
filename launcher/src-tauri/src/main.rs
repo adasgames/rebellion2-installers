@@ -572,13 +572,14 @@ fn main() {
             }
             let navigation_handle = handle.clone();
             let page_load_handle = handle.clone();
+            let visible = headless_browser_port().is_none();
             let window =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .title("Rebellion 2 Launcher")
                     .inner_size(520.0, 700.0)
                     .resizable(false)
                     .maximizable(false)
-                    .visible(resume.is_none())
+                    .visible(visible && resume.is_none())
                     .on_navigation(move |url| on_nav(&navigation_handle, url))
                     .on_page_load(move |_window, payload| on_page_load(&page_load_handle, &payload))
                     .build()?;
@@ -590,7 +591,9 @@ fn main() {
                         ));
                     }
                 }
-                window.show()?;
+                if visible {
+                    window.show()?;
+                }
                 if let Err(error) = fs::remove_file(install_dir()?.join(LAUNCHER_RESUME_FILE)) {
                     log_line(&format!(
                         "[launcher] couldn't clear launcher continuation: {error}"
@@ -628,6 +631,7 @@ fn run_player_sign_in() {
                 .title("Rebellion 2 sign in")
                 .inner_size(520.0, 700.0)
                 .resizable(false)
+                .visible(headless_browser_port().is_none())
                 .on_navigation(move |url| on_nav(&navigation_handle, url))
                 .on_page_load(move |_, payload| on_page_load(&page_handle, &payload))
                 .build()?;
@@ -650,6 +654,32 @@ fn launcher_context() -> tauri::Context<tauri::Wry> {
     tauri::generate_context!()
 }
 
+/// Returns the debug test runner's loopback browser port, when configured.
+fn headless_browser_port() -> Option<u16> {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var("REB2_TEST_BROWSER_PORT").ok()?.parse().ok()
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        None
+    }
+}
+
+/// Opens an external link in the runtime test browser or the system browser.
+fn open_browser(url: &str) -> io::Result<()> {
+    #[cfg(debug_assertions)]
+    if let Some(port) = headless_browser_port() {
+        let encoded_url = urlencoding::encode(url);
+        ureq::put(&format!("http://127.0.0.1:{port}/json/new?{encoded_url}"))
+            .timeout(Duration::from_secs(5))
+            .call()
+            .map_err(io::Error::other)?;
+        return Ok(());
+    }
+    open::that(url)
+}
+
 /// Displays startup failures without reading, recovering, or modifying the locked installation.
 fn show_startup_error(message: String) {
     let result = bug_report::with_commands(tauri::Builder::default())
@@ -667,6 +697,7 @@ fn show_startup_error(message: String) {
                 .inner_size(520.0, 700.0)
                 .resizable(false)
                 .maximizable(false)
+                .visible(headless_browser_port().is_none())
                 .on_page_load(move |_, payload| {
                     if payload.event() == PageLoadEvent::Finished {
                         write_screen(&handle, &screen);
@@ -865,7 +896,7 @@ fn open_steam_browser(handle: &tauri::AppHandle, control: browser_signin::Contro
         if control.is_cancelled() {
             return;
         }
-        let status = match open::that(&control.url) {
+        let status = match open_browser(&control.url) {
             Ok(()) => SteamBrowserStatus::Waiting,
             Err(error) => {
                 log_line(&format!(
@@ -944,8 +975,10 @@ fn finish_steam_browser_sign_in(
         }
         browser_signin::Outcome::Cancelled => return,
     }
-    if let Some(window) = handle.get_webview_window("main") {
-        let _ = window.set_focus();
+    if headless_browser_port().is_none() {
+        if let Some(window) = handle.get_webview_window("main") {
+            let _ = window.set_focus();
+        }
     }
 }
 
@@ -1280,7 +1313,7 @@ fn on_choice(handle: &tauri::AppHandle, choice: &str) {
     if choice == "discord" {
         let handle = handle.clone();
         thread::spawn(move || {
-            let status = match open::that(DISCORD_URL) {
+            let status = match open_browser(DISCORD_URL) {
                 Ok(()) => String::new(),
                 Err(_) => format!("Could not open your browser. Visit {DISCORD_URL}."),
             };
@@ -1524,7 +1557,7 @@ fn on_choice(handle: &tauri::AppHandle, choice: &str) {
         "steam-privacy" => {
             let handle = handle.clone();
             thread::spawn(move || {
-                if open::that(STEAM_PRIVACY_URL).is_err() {
+                if open_browser(STEAM_PRIVACY_URL).is_err() {
                     update_status(&handle,
                         "Could not open your browser. In Steam, go to Edit Profile > Privacy Settings.",
                     );
@@ -4429,14 +4462,18 @@ fn fetch_channel_bytes(
     url: &str,
     token: Option<&str>,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let mut request = ureq::get(url).timeout(Duration::from_secs(20));
+    let started_at = Instant::now();
+    let mut request = ureq::get(url).timeout(Duration::from_secs(60));
     if let Some(token) = token {
         request = request.set("Authorization", &format!("Bearer {token}"));
     }
     let response = request.call().map_err(|err| {
+        let elapsed = started_at.elapsed().as_secs_f64();
         let reason = match &err {
-            ureq::Error::Status(status, _) => format!("HTTP {status}"),
-            _ => "connection failed".to_string(),
+            ureq::Error::Status(status, _) => format!("HTTP {status} after {elapsed:.1}s"),
+            ureq::Error::Transport(transport) => {
+                format!("request failed after {elapsed:.1}s: {:?}", transport.kind())
+            }
         };
         log_line(&download_failure_log_message(url, &reason));
         match err {
@@ -4450,7 +4487,19 @@ fn fetch_channel_bytes(
         }
     })?;
     let mut body = Vec::new();
-    response.into_reader().read_to_end(&mut body)?;
+    response
+        .into_reader()
+        .read_to_end(&mut body)
+        .inspect_err(|err| {
+            log_line(&download_failure_log_message(
+                url,
+                &format!(
+                    "response body read failed after {:.1}s: {:?}",
+                    started_at.elapsed().as_secs_f64(),
+                    err.kind()
+                ),
+            ));
+        })?;
     Ok(body)
 }
 
