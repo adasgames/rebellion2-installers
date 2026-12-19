@@ -253,8 +253,6 @@ jobs:
       - name: Package Windows game layer
         shell: pwsh
         run: |
-          choco install rcedit -y --no-progress
-          rcedit "player\Rebellion2.exe" --set-icon "launcher\src-tauri\icons\icon.ico"
           node scripts/package-update-layer.mjs `
             player `
             "${{ needs.prepare.outputs.version }}" `
