@@ -37,7 +37,15 @@ test("installBuildAssets installs release inputs and applies exclusions", async 
   );
   assert.equal(
     await readFile(
-      path.join(game, "Assets", "Art", "Models", "MainMenu", "planet.glb"),
+      path.join(
+        game,
+        "Assets",
+        "Content",
+        "Application",
+        "MainMenu",
+        "Models",
+        "citadel.glb",
+      ),
       "utf8",
     ),
     "model",
@@ -54,6 +62,7 @@ test("installBuildAssets installs release inputs and applies exclusions", async 
       path.join(game, "Assets", "Content", "Application", "data.xml.meta"),
     ),
   );
+  await assert.rejects(access(path.join(game, "Assets", "Art", "Models")));
   await assert.rejects(access(path.join(game, ".ci")));
 });
 
@@ -74,7 +83,7 @@ async function createGameFixture() {
     ["Content/Application/data.xml.meta", "excluded"],
     ["Content/catalog.xml", "catalog"],
     ["Content/Packs/ClassicGalacticCivilWar/pack.xml", "pack"],
-    ["Models/MainMenu/planet.glb", "model"],
+    ["Content/Application/MainMenu/Models/citadel.glb", "model"],
     ["UnityAssets/Art/MainMenu/Planet/Flare/PurpleFlareMesh.asset", "flare"],
     ["UnityAssets/Shared/asset.bin.meta", "metadata"],
   ]);

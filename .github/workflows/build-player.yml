@@ -113,7 +113,7 @@ jobs:
           git config lfs.concurrenttransfers 4
           max_attempts=6
           for attempt in $(seq 1 "$max_attempts"); do
-            if git lfs pull --include="Content/Application/**,Content/Packs/ClassicGalacticCivilWar/**,Models/MainMenu/**,UnityAssets/**" --exclude=""; then
+            if git lfs pull --include="Content/Application/**,Content/Packs/ClassicGalacticCivilWar/**,UnityAssets/**" --exclude=""; then
               break
             fi
             if [ "$attempt" -eq "$max_attempts" ]; then
@@ -130,7 +130,6 @@ jobs:
           if grep -RIl '^version https://git-lfs.github.com/spec/v1$' \
             Content/Application \
             Content/Packs/ClassicGalacticCivilWar \
-            Models/MainMenu \
             UnityAssets; then
             echo "Asset checkout still contains Git LFS pointers."
             exit 1

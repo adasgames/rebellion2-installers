@@ -37,12 +37,6 @@ export async function installBuildAssets(gameDirectory) {
     true,
   );
   await copyTree(
-    path.join(sourceRoot, "Models", "MainMenu"),
-    path.join(assetsRoot, "Art", "Models", "MainMenu"),
-    true,
-    true,
-  );
-  await copyTree(
     path.join(sourceRoot, "UnityAssets"),
     assetsRoot,
     false,
