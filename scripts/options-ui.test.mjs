@@ -17,12 +17,14 @@ function optionsDialog(audio = true) {
     "launcher-options",
     "launcher-options-form",
     "graphics-api",
+    "disable-videos",
     "options-error",
     "options-save",
     ...(audio ? ["audio-backend"] : []),
   ]) {
     const element = {
       value: "",
+      checked: false,
       textContent: "",
       disabled: false,
       open: false,
@@ -50,17 +52,23 @@ function optionsDialog(audio = true) {
   return { elements, window };
 }
 
-test("opening options restores both saved selections", () => {
+test("opening options restores saved selections and clears a stale checkbox", () => {
   const { elements, window } = optionsDialog();
-  window.rebOpenOptions("vulkan", "pipewire", "");
+  window.rebOpenOptions("vulkan", "pipewire", true, "");
   assert.equal(elements.get("graphics-api").value, "vulkan");
   assert.equal(elements.get("audio-backend").value, "pipewire");
   assert.equal(elements.get("launcher-options").open, true);
+  assert.equal(elements.get("disable-videos").checked, true);
+  window.rebOptionsSaved("");
+  window.rebOpenOptions("vulkan", "pipewire", false, "Check settings.");
+  assert.equal(elements.get("disable-videos").checked, false);
+  assert.equal(elements.get("options-error").textContent, "Check settings.");
 });
 
-test("saving options submits graphics and audio together", () => {
+test("saving options submits the video opt-out with graphics and audio", () => {
   const { elements, window } = optionsDialog();
-  window.rebOpenOptions("vulkan", "system", "");
+  window.rebOpenOptions("vulkan", "system", false, "");
+  elements.get("disable-videos").checked = true;
   elements.get("audio-backend").value = "pipewire";
   let prevented = false;
   elements.get("launcher-options-form").listeners.submit({
@@ -71,26 +79,27 @@ test("saving options submits graphics and audio together", () => {
   assert.equal(prevented, true);
   assert.equal(
     new URL(window.location.href).searchParams.get("choice"),
-    "save-options:vulkan:pipewire",
+    "save-options:vulkan:pipewire:true",
   );
   assert.equal(elements.get("options-save").disabled, true);
 });
 
 test("platforms without an audio selector retain automatic audio", () => {
   const { elements, window } = optionsDialog(false);
-  window.rebOpenOptions("metal", "auto", "");
+  window.rebOpenOptions("metal", "auto", true, "");
+  elements.get("disable-videos").checked = false;
   elements
     .get("launcher-options-form")
     .listeners.submit({ preventDefault() {} });
   assert.equal(
     new URL(window.location.href).searchParams.get("choice"),
-    "save-options:metal:auto",
+    "save-options:metal:auto:false",
   );
 });
 
-test("a save failure keeps both selections and the dialog open", () => {
+test("a save failure keeps all selections and the dialog open", () => {
   const { elements, window } = optionsDialog();
-  window.rebOpenOptions("vulkan", "pipewire", "");
+  window.rebOpenOptions("vulkan", "pipewire", true, "");
   window.rebOptionsSaved("Could not save options.");
   assert.equal(elements.get("launcher-options").open, true);
   assert.equal(
@@ -98,6 +107,7 @@ test("a save failure keeps both selections and the dialog open", () => {
     "Could not save options.",
   );
   assert.equal(elements.get("audio-backend").value, "pipewire");
+  assert.equal(elements.get("disable-videos").checked, true);
   assert.equal(elements.get("options-save").disabled, false);
   window.rebOptionsSaved("");
   assert.equal(elements.get("launcher-options").open, false);

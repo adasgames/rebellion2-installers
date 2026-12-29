@@ -130,6 +130,7 @@ impl AudioBackend {
 pub(crate) struct LauncherSettings {
     pub(crate) graphics_api: GraphicsApi,
     pub(crate) audio_backend: AudioBackend,
+    pub(crate) disable_videos: bool,
 }
 
 impl LauncherSettings {
@@ -146,12 +147,25 @@ impl LauncherSettings {
         Ok(settings)
     }
 
-    /// Parses both options together, retaining the earlier graphics-only submission format.
+    /// Accepts older graphics-only and graphics/audio forms with playback enabled.
     pub(crate) fn from_selection(value: &str, platform: &str) -> io::Result<Self> {
-        let (graphics, audio) = value.split_once(':').unwrap_or((value, "auto"));
+        let mut fields = value.splitn(3, ':');
+        let graphics = fields.next().unwrap_or_default();
+        let audio = fields.next().unwrap_or("auto");
+        let disable_videos = fields
+            .next()
+            .unwrap_or("false")
+            .parse::<bool>()
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Invalid video playback option.",
+                )
+            })?;
         Ok(Self {
             graphics_api: GraphicsApi::from_selection(graphics, platform)?,
             audio_backend: AudioBackend::from_selection(audio, platform)?,
+            disable_videos,
         })
     }
 
@@ -248,6 +262,9 @@ mod tests {
             "{",
             r#"{"graphics_api":"unknown"}"#,
             r#"{"graphics_api":"metal"}"#,
+            r#"{"graphics_api":"metal","disable_videos":true}"#,
+            r#"{"audio_backend":"broken","disable_videos":true}"#,
+            r#"{"disable_videos":"true"}"#,
         ] {
             fs::write(&path, contents).unwrap();
             assert!(LauncherSettings::load(&path, "windows").is_err());
@@ -279,6 +296,44 @@ mod tests {
         let settings = LauncherSettings::load(&path, "linux").unwrap();
         assert_eq!(settings.graphics_api, GraphicsApi::Vulkan);
         assert_eq!(settings.audio_backend, AudioBackend::Auto);
+    }
+
+    #[test]
+    fn video_opt_out_defaults_off_and_can_be_saved_and_cleared_on_every_platform() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        for (platform, graphics, audio) in [
+            ("macos", "metal", "auto"),
+            ("linux", "vulkan", "pipewire"),
+            ("windows", "d3d11", "auto"),
+        ] {
+            let previous = format!("{graphics}:{audio}");
+            let original = LauncherSettings::from_selection(&previous, platform).unwrap();
+            assert!(!original.disable_videos);
+            fs::write(
+                &path,
+                format!(r#"{{"graphics_api":"{graphics}","audio_backend":"{audio}"}}"#),
+            )
+            .unwrap();
+            assert_eq!(LauncherSettings::load(&path, platform).unwrap(), original);
+            for disabled in [true, false] {
+                let settings =
+                    LauncherSettings::from_selection(&format!("{previous}:{disabled}"), platform)
+                        .unwrap();
+                assert_eq!(settings.disable_videos, disabled);
+                assert_eq!(settings.graphics_api, original.graphics_api);
+                assert_eq!(settings.audio_backend, original.audio_backend);
+                settings.save(&path).unwrap();
+                assert_eq!(LauncherSettings::load(&path, platform).unwrap(), settings);
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_or_extra_video_options() {
+        for selection in ["auto:auto:", "auto:auto:true:extra", "auto:auto:--other"] {
+            assert!(LauncherSettings::from_selection(selection, "macos").is_err());
+        }
     }
 
     #[test]

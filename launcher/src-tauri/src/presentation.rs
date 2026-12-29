@@ -584,6 +584,8 @@ mod tests {
             assert!(screen.contains("aria-labelledby=\"options-title\""));
             assert!(screen.contains("<label for=\"graphics-api\">Graphics API</label>"));
             assert!(screen.contains("window.rebOpenOptions"));
+            assert!(screen.contains(r#"type="checkbox" id="disable-videos""#));
+            assert!(screen.contains("Disable video playback"));
             assert!(!screen.contains("@@OPTIONS"));
         }
     }
