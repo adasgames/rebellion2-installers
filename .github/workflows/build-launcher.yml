@@ -243,6 +243,7 @@ jobs:
             gstreamer1.0-pulseaudio \
             gstreamer1.0-tools \
             libayatana-appindicator3-dev \
+            libfreetype6 \
             librsvg2-dev \
             libssl-dev \
             libwebkit2gtk-4.1-dev \
@@ -305,8 +306,15 @@ jobs:
           exec "$library_dir/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner" "$@"
           SCANNER
           chmod +x "$media_runtime/gst-plugin-scanner"
+          # Keep WebKit's COLRv1 renderer paired with the FreeType ABI it was built against.
+          freetype="$(realpath -e "/usr/lib/$(gcc -print-multiarch)/libfreetype.so.6")"
           jq --arg version "$REB2_LAUNCHER_VERSION" --arg media_runtime "$media_runtime" \
-            '.version = $version | .bundle.linux.appimage.files["/usr/lib/rebellion2-player-media"] = $media_runtime' \
+            --arg freetype "$freetype" \
+            '.version = $version | .bundle.linux.appimage.files += {
+              "/usr/lib/rebellion2-player-media": $media_runtime,
+              "/usr/lib/libfreetype.so.6": $freetype,
+              "/usr/share/doc/libfreetype6/copyright": "/usr/share/doc/libfreetype6/copyright"
+            }' \
             launcher/src-tauri/tauri.conf.json > launcher/src-tauri/tauri.launcher.conf.json
           (
             cd launcher/src-tauri
@@ -325,6 +333,10 @@ jobs:
             cd "$inspection_dir"
             "$launcher_appimage" --appimage-extract >/dev/null
             library_dir="$PWD/squashfs-root/usr/lib"
+            web_process="$library_dir/$(gcc -print-multiarch)/webkit2gtk-4.1/WebKitWebProcess"
+            resolved_freetype="$(LD_LIBRARY_PATH="$library_dir" ldd "$web_process" | awk '$1 == "libfreetype.so.6" { print $3 }')"
+            test "$resolved_freetype" = "$library_dir/libfreetype.so.6"
+            test -s squashfs-root/usr/share/doc/libfreetype6/copyright
             export LD_LIBRARY_PATH="$library_dir/rebellion2-player-media"
             for library in "${media_libraries[@]}"; do
               test -f "$LD_LIBRARY_PATH/$library"
