@@ -14,6 +14,11 @@
     <label for="graphics-api">Graphics API</label>
     <select id="graphics-api" name="graphics-api">@@GRAPHICS_API_OPTIONS@@</select>
     @@AUDIO_OPTIONS@@
+    <label class="options-checkbox" for="disable-videos">
+      <input type="checkbox" id="disable-videos" aria-describedby="disable-videos-hint">
+      Disable video playback
+    </label>
+    <p id="disable-videos-hint" class="options-hint">Skip cinematics and video previews if playback causes crashes.</p>
     <p class="options-hint">Applies the next time you launch the game or content pack editor.</p>
     <p class="options-error" id="options-error" role="alert"></p>
     <div class="options-actions">
@@ -40,10 +45,11 @@
       pendingScreen = null;
       window.rebRenderScreen(screen);
     }, true);
-    window.rebOpenOptions = function (value, audio, error) {
+    window.rebOpenOptions = function (value, audio, disableVideos, error) {
       document.getElementById("graphics-api").value = value;
       var audioSelect = document.getElementById("audio-backend");
       if (audioSelect) audioSelect.value = audio;
+      document.getElementById("disable-videos").checked = disableVideos;
       document.getElementById("options-error").textContent = error || "";
       document.getElementById("options-save").disabled = false;
       document.getElementById("launcher-options").showModal();
@@ -63,7 +69,8 @@
       var value = document.getElementById("graphics-api").value;
       var audioSelect = document.getElementById("audio-backend");
       var audio = audioSelect ? audioSelect.value : "auto";
-      window.location.href = "@@ACT@@?choice=save-options:" + encodeURIComponent(value + ":" + audio);
+      var disableVideos = document.getElementById("disable-videos").checked;
+      window.location.href = "@@ACT@@?choice=save-options:" + encodeURIComponent(value + ":" + audio + ":" + disableVideos);
     });
   })();
 </script>

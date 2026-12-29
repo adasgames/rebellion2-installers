@@ -104,6 +104,18 @@ Windows offers DirectX 12 and DirectX 11, macOS uses Metal, and Linux uses Vulka
 **Automatic (recommended)** keeps the game's default selection. Your choice is saved per user
 and applies the next time you launch the game or editor.
 
+### What if the game crashes during a video?
+
+Open the gear menu in the launcher, check **Disable video playback**, and select **Save**.
+On the next launch the game skips cinematics, including startup and battle movies. If the
+installed game or editor lacks this option, update it before launching. If the launcher
+cannot read your settings, review and save them again in the gear menu.
+
+The content pack editor skips previews and checks video file locations without decoding
+them. To export or publish a package that includes video files, clear the checkbox and
+restart the editor. Packs that only inherit their videos can still be exported.
+When starting the game directly, pass `--disable-videos` for the same behavior.
+
 ### Why is Empire at War accepted?
 
 *Star Wars: Rebellion* is no longer available for purchase through its former digital storefronts,

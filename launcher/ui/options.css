@@ -87,6 +87,21 @@
   font-size: 13px;
   color-scheme: dark;
 }
+.options-dialog .options-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 18px 0 0;
+  cursor: pointer;
+}
+.options-checkbox input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: #91b9ff;
+  color-scheme: dark;
+  cursor: pointer;
+}
 .options-dialog .options-hint {
   margin: 8px 0 0;
   font-size: 12px;

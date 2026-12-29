@@ -1275,15 +1275,16 @@ fn show_launcher_options(handle: &tauri::AppHandle) {
     window_eval(
         handle,
         &format!(
-            "window.rebOpenOptions({},{},{});",
+            "window.rebOpenOptions({},{},{},{});",
             js_string(settings.graphics_api.value()),
             js_string(settings.audio_backend.value()),
+            settings.disable_videos,
             js_string(message),
         ),
     );
 }
 
-/// Validates and persists the submitted graphics and audio selections together.
+/// Validates and persists the submitted launch options together.
 fn save_launcher_options(handle: &tauri::AppHandle, value: &str) {
     let result = LauncherSettings::from_selection(value, std::env::consts::OS)
         .and_then(|settings| settings.save(&launcher_settings_path(handle)?));
@@ -5410,32 +5411,126 @@ fn launch_player(
         log_line(&format!("[launcher] player not found at {}", exe.display()));
         return Ok(false);
     }
-    let settings = match read_launcher_settings(handle) {
-        Ok(settings) => settings,
-        Err(error) => {
-            log_line(&format!(
-                "[launcher] could not read launch options ({error}); using Automatic."
-            ));
-            LauncherSettings::default()
-        }
-    };
+    let settings = read_launcher_settings(handle).map_err(|error| {
+        log_line(&format!("[launcher] could not read launch options: {error}"));
+        io::Error::new(
+            error.kind(),
+            "Saved launch options could not be read. Open the gear menu, check your video playback preference, and save your options before launching.",
+        )
+    })?;
+    let arguments = player_arguments(exe, &base, &launcher_path()?, &settings, extra_arguments)?;
     log_line(&format!(
-        "[launcher] launching {} using {} graphics and {} audio",
+        "[launcher] launching {} using {} graphics and {} audio (disable videos: {})",
         exe.display(),
         settings.graphics_api.label(),
-        settings.audio_backend.label()
+        settings.audio_backend.label(),
+        settings.disable_videos
     ));
     #[cfg(target_os = "linux")]
     ensure_linux_player_executables(&base)?;
-    let mut arguments = player_session::launch_arguments(&base, &launcher_path()?);
-    arguments.extend(extra_arguments.iter().map(|argument| (*argument).into()));
     player_launch::launch(exe, &base, &settings, &arguments)?;
     Ok(true)
+}
+
+const DISABLE_VIDEOS: &str = "--disable-videos";
+
+/// Check the installed player itself, since the launcher and game update independently.
+fn require_video_opt_out(executable: &Path) -> io::Result<()> {
+    let data = if executable.extension().is_some_and(|ext| ext == "app") {
+        executable.join("Contents/Resources/Data")
+    } else {
+        let mut name = executable
+            .file_stem()
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Missing player executable name.",
+                )
+            })?
+            .to_owned();
+        name.push("_Data");
+        executable.with_file_name(name)
+    };
+    let options = data.join("StreamingAssets/player-options.txt");
+    if fs::read_to_string(options)
+        .is_ok_and(|text| text.lines().any(|line| line.trim() == DISABLE_VIDEOS))
+    {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "This installation cannot confirm support for disabling video playback. Update or repair the game before launching with videos disabled.",
+    ))
+}
+
+/// Provides the same player switches for direct launches and the Windows Explorer fallback.
+fn player_arguments(
+    executable: &Path,
+    base: &Path,
+    launcher: &Path,
+    settings: &LauncherSettings,
+    extra_arguments: &[&str],
+) -> io::Result<Vec<std::ffi::OsString>> {
+    let mut arguments = player_session::launch_arguments(base, launcher);
+    if settings.disable_videos {
+        require_video_opt_out(executable)?;
+        arguments.push(DISABLE_VIDEOS.into());
+    }
+    arguments.extend(extra_arguments.iter().map(|argument| (*argument).into()));
+    Ok(arguments)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_opt_out_requires_support_from_the_selected_game_or_editor() {
+        let directory = tempfile::tempdir().unwrap();
+        let base = directory.path().join("install with spaces");
+        let launcher = base.join("launcher");
+        for (name, data) in [
+            ("Rebellion2.exe", "Rebellion2_Data"),
+            ("rebellion2-editor.exe", "rebellion2-editor_Data"),
+            ("Rebellion2.x86_64", "Rebellion2_Data"),
+            ("rebellion2-editor.x86_64", "rebellion2-editor_Data"),
+            ("Game.app", "Game.app/Contents/Resources/Data"),
+            (
+                "Game.app/Contents/Helpers/rebellion2-editor.app",
+                "Game.app/Contents/Helpers/rebellion2-editor.app/Contents/Resources/Data",
+            ),
+        ] {
+            let executable = base.join(name);
+            let extra = if name.contains("editor") {
+                &["-startPage", "Projects"][..]
+            } else {
+                &[]
+            };
+            let marker = base.join(data).join("StreamingAssets/player-options.txt");
+            fs::create_dir_all(marker.parent().unwrap()).unwrap();
+            if marker.exists() {
+                fs::remove_file(&marker).unwrap();
+            }
+            let mut expected = player_session::launch_arguments(&base, &launcher);
+            let index = expected.len();
+            expected.extend(extra.iter().map(std::ffi::OsString::from));
+            let build = |settings: &LauncherSettings| {
+                player_arguments(&executable, &base, &launcher, settings, extra)
+            };
+            let mut settings = LauncherSettings::default();
+            assert_eq!(build(&settings).unwrap(), expected);
+            settings.disable_videos = true;
+            assert_eq!(
+                build(&settings).unwrap_err().kind(),
+                io::ErrorKind::Unsupported
+            );
+            fs::write(&marker, "--disable-videos-other").unwrap();
+            assert!(build(&settings).is_err());
+            fs::write(&marker, "--disable-videos\r\n").unwrap();
+            expected.insert(index, "--disable-videos".into());
+            assert_eq!(build(&settings).unwrap(), expected);
+        }
+    }
 
     #[test]
     fn gog_callback_code_accepts_one_code_on_the_registered_https_page() {
